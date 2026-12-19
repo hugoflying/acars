@@ -35,13 +35,23 @@ export function parse(input) {
   return { field: 'tail', values: [...new Set([raw, s, s[0] + '-' + s.slice(1), s.slice(0, 2) + '-' + s.slice(2)])] };
 }
 
+// Les messages portent le callsign avec le code IATA (FR06AE), qu'Airframes présente comme un numéro de vol.
+// Avec des lettres après le chiffre, c'est forcément un callsign : le rendre sous sa vraie forme (RYR6AE).
+// Tout en chiffres (AF841), rien ne permet de trancher : seuls les zéros de tête sont retirés.
+export function ident(id) {
+  const m = /^([A-Z]{3}|[A-Z]{2}|[A-Z]\d|\d[A-Z])0*(\d[A-Z0-9]*)$/.exec(String(id || '').toUpperCase().trim());
+  if (!m) return id || '';
+  const pair = AIRLINES.find(p => p[0] === m[1]);
+  return (pair && /[A-Z]/.test(m[2]) ? pair[1] : m[1]) + m[2];
+}
+
 export function slim(m) {
   const f = m.flight || {}, a = m.airframe || {};
   return {
     id: m.id,
     at: m.createdAt || m.timestamp,
     tail: a.tail || m.tail || '',
-    flight: f.flight || m.flightNumber || '',
+    flight: ident(f.flight || m.flightNumber),
     to: f.destinationAirport || m.destinationAirport || '',
     label: m.label || '',
     text: m.text || '',
