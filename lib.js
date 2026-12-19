@@ -28,6 +28,7 @@ function readable(t) {
   const up = t.toUpperCase();
   if (/\bWEATHER REPORT\b/.test(up)) return false;                      // bulletins météo : non voulus
   if (/\b(METAR|SPECI|TAF|SIGMET|NOTAM|ATIS)\b/.test(up) && /\s/.test(up)) return true;
+  if (/\b(CTOT|SLOT|TSAT|TOBT|EOBT)\b/.test(up) && /(^|\D)([01]\d|2[0-3])[:H]?[0-5]\d(\D|$)/.test(up)) return true;   // créneaux, même très courts : « CTOT 1235 »
   if (/^[A-Z]{6,14}[.!?]?$/.test(up)) return true;                      // un seul mot : THANKS
   if (!/\s/.test(t)) return false;
   if (/LOAD ?SHEET|FINAL WEIGHTS|\bZFW\b|\b(PSGRS|PAX)\b[\s\S]*\bCREW\b/.test(up)) return true;
@@ -63,8 +64,8 @@ function etaOf(label, t) {
 // Types, déduits du label et du texte. La première règle qui correspond l'emporte.
 const TYPES = [
   ['Chargement', (l, t) => /LOAD ?SHEET|\bZFW\b|FINAL WEIGHTS|\b(PSGRS|PAX)\b[\s\S]*\bCREW\b/.test(t)],
+  ['ATC', (l, t) => /^(A1|B1|A2|B2|A3|B3|A4|B4)$/.test(l) || /\b(CLRD|CLEARED|SQUAWK|CTOT|SLOT|TSAT|TOBT|EOBT)\b/.test(t)],
   ['Météo', (l, t) => l === 'A9' || /\b(METAR|TAF|SIGMET|SPECI|ATIS|QNH)\b/.test(t)],
-  ['ATC', (l, t) => /^(A1|B1|A2|B2|A3|B3|A4|B4)$/.test(l) || /\b(CLRD|CLEARED|SQUAWK|CTOT|SLOT)\b/.test(t)],
   ['Retard', (l, t) => /\b(DELAY|DELAYED|DLA|DLY|PLTDLA|LATE)\b/.test(t)],
   ['Technique', (l, t) => /\b(FAULT|FAIL|FAILED|INOP|MEL|ACMS|MAINT|MAINTENANCE)\b/.test(t) || /^#?CFB/.test(t)],
 ];

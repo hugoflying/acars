@@ -104,7 +104,7 @@ function search(q) {
   q = q.toUpperCase().replace(/\s+/g, '');
   if (!q) return;
   run++;
-  S = { q, ident: '', tails: [], air: [], hits: [], scan: Date.now(), todo: null, done: 0, total: 0, holes: 0, raw: [], before: null, type: '', error: '', open: new Set(), fresh: new Set(), known: new Set(), last: Date.now() };
+  S = { q, ident: '', tails: [], air: [], hits: [], scan: Date.now(), todo: null, done: 0, total: 0, holes: 0, raw: [], before: null, type: '', only: false, mixed: null, error: '', open: new Set(), fresh: new Set(), known: new Set(), last: Date.now() };
   pill.hidden = true;
   input.value = q;
   input.blur();
@@ -116,7 +116,6 @@ function search(q) {
 /* ---------- Affichage ---------- */
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
 const svg = (d, cls) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls); p.setAttribute('d', d); s.append(p); return s; };
-const DAY = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const HOUR = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
 const DATE = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 const PARIS = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
@@ -138,7 +137,19 @@ function card(s) {
   const facts = el('dl', ''), a = arrival(s);
   if (s.to) facts.append(el('div', '', el('dt', '', 'Destination'), el('dd', '', s.to)));
   if (a) facts.append(el('div', '', el('dt', '', HOUR.format(a[0]) + ' UTC'), el('dd', '', PARIS.format(a[0]), el('small', '', ' Paris'))));
-  flight.replaceChildren(el('div', 'who', el('p', 'big', s.flight || s.tail || S.q), ...(s.flight ? [el('p', 'tail', s.tail)] : [])), facts, ...(a ? [el('p', a[2] ? 'age old' : 'age', a[1])] : []));
+  flight.replaceChildren(el('div', 'who', el('p', 'big', s.flight || s.tail || S.q), ...(s.flight ? [el('p', 'tail', s.tail)] : [])), facts, ...(a ? [el('p', a[2] ? 'age old' : 'age', a[1])] : []), ...(S.mixed ? [scope()] : []));
+}
+// « Ce vol / Tout l'avion » : seulement si l'avion a aussi des messages hors du vol recherché.
+function scope() {
+  const box = el('div', 'scope');
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Messages affichés');
+  for (const [only, name, n] of [[true, 'Ce vol', S.mixed[0]], [false, 'Tout l’avion', S.mixed[1]]]) {
+    const b = el('button', '', name, el('span', '', String(n)));
+    b.type = 'button'; b.setAttribute('aria-pressed', String(S.only === only));
+    b.onclick = () => { if (S.only !== only) { S.only = only; render(); } };
+    box.append(b);
+  }
+  return box;
 }
 
 function bubble(m, main) {
@@ -150,7 +161,7 @@ function bubble(m, main) {
   const other = S.ident ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
   const lines = layout(m.text), table = lines.length > 1;
   const body = el('div', table ? 'body table' : 'body', ...lines.map(l => {
-    const e = el('div', l.strong ? 'strong' : '', l.text);
+    const e = el('div', l.strong ? 'strong' : l.text ? '' : 'gap', l.text);
     e.style.setProperty('--pad', l.pad);      // la suite d'une ligne trop longue reste sous son début
     return e;
   }));
@@ -165,23 +176,24 @@ function bubble(m, main) {
   return li;
 }
 
-const MINE = '@';      // filtre « vol recherché »
 function render() {
   if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; $('back').hidden = false; $('back').after(form); $('theme').hidden = true; }
   clear.hidden = false; recent.hidden = followed.hidden = true;
-  const built = build(S.raw), { rows } = built, mine = own(rows), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < rows.length,
+  const built = build(S.raw), every = built.rows, mine = own(every), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < every.length,
+    rows = S.only && mixed && mine.length ? mine : every,
     planes = new Set(rows.map(m => m.tail)).size > 1;      // vol assuré par plusieurs avions sur la période
+  S.mixed = mixed && mine.length ? [mine.length, every.length] : null;
   card(S.sum = summary(S.raw, built));
   star.hidden = !S.raw.length;
   star.setAttribute('aria-pressed', String(!!tracked(S)));
 
   const counts = new Map();
   for (const m of rows) counts.set(m.type, (counts.get(m.type) || 0) + 1);
-  if (!counts.has(S.type) && !(S.type === MINE && mixed)) S.type = '';
+  if (!counts.has(S.type)) S.type = '';
   const keep = types.scrollLeft;
-  foot.hidden = counts.size < 2 && !mixed;
-  types.replaceChildren(...[['', rows.length], ...(mixed ? [[MINE, mine.length]] : []), ...(counts.size < 2 ? [] : [...counts].sort((a, b) => (a[0] === 'Autres') - (b[0] === 'Autres') || b[1] - a[1]))].map(([name, n]) => {
-    const b = el('button', '', name === MINE ? S.ident : name || 'Tous', el('span', '', String(n)));
+  foot.hidden = counts.size < 2;
+  types.replaceChildren(...[['', rows.length], ...[...counts].sort((a, b) => (a[0] === 'Autres') - (b[0] === 'Autres') || b[1] - a[1])].map(([name, n]) => {
+    const b = el('button', '', name || 'Tous', el('span', '', String(n)));
     b.type = 'button';
     b.setAttribute('aria-pressed', String(S.type === name));
     b.onclick = () => { S.type = name; render(); };
@@ -200,15 +212,14 @@ function render() {
 
   if (S.busy && !rows.length) list.replaceChildren(el('li', 'ghost'), el('li', 'ghost'), el('li', 'ghost'));
   else {
-    let day = '', leg = null;
+    // Le premier titre est inutile quand la carte dit déjà le vol et l'avion.
+    let leg = S.sum ? `${S.ident}|${S.plane}` : null;
     const items = [];
     for (const m of rows) {
-      if (S.type === MINE ? !m.mine : S.type && m.type !== S.type) continue;
-      const d = DAY.format(m.t);
-      if (d !== day) { day = d; items.push(el('li', 'day', d[0].toUpperCase() + d.slice(1))); }
+      if (S.type && m.type !== S.type) continue;
       // Changement de vol : dire lequel est recherché et lequel ne l'est pas.
       const part = m.flight + '|' + m.tail;
-      if (S.ident && (mixed && S.type !== MINE || planes) && leg !== part) {
+      if (S.ident && (rows === every && mixed || planes) && leg !== part) {
         leg = part;
         items.push(el('li', m.mine ? 'leg mine' : 'leg', el('b', '', m.flight || 'Vol non précisé'), m.mine ? ' vol recherché' + (planes ? ', ' + m.tail : '') : m.flight ? ' autre vol, même avion' : ' même avion'));
       }

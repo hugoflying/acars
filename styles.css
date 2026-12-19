@@ -106,7 +106,6 @@ dd small{font-size:14px;font-weight:600;opacity:.85}
 #status{margin:22px 4px;color:var(--soft);text-wrap:pretty}
 #status:empty{display:none}
 ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.day{align-self:center;color:var(--soft);font-size:14px;font-weight:600;padding:18px 0 4px}
 .msg{align-self:flex-start;max-width:92%;background:var(--card);border-radius:22px 22px 22px 6px;padding:12px 16px 14px;box-shadow:var(--shade)}
 .msg.up{align-self:flex-end;background:var(--up);border-radius:22px 22px 6px 22px;box-shadow:none}
 .msg p{display:flex;flex-wrap:wrap;gap:0 8px;margin:0 0 4px;color:var(--soft);font-size:14px}
@@ -127,6 +126,12 @@ time{font-variant-numeric:tabular-nums}
 .msg.off,.msg.up.off{background:none;border:1px solid var(--line);box-shadow:none;color:var(--soft)}
 .msg.off p,.msg.off b,.event.off,.event.off time{color:var(--soft)}
 .event.off{font-weight:500}
+.body .gap{height:.65em;min-height:0}
+/* Ce vol / Tout l'avion, dans la carte */
+.scope{flex:0 0 calc(100% + 16px);display:flex;gap:3px;margin:8px -8px 0;padding:3px;border-radius:13px;background:#0003}
+.scope button{flex:1;min-height:40px;padding:0 8px;border-radius:10px;color:#ffffffd0;font-size:15px;font-weight:600}
+.scope button span{margin-left:7px;opacity:.75;font-weight:500}
+.scope button[aria-pressed=true]{background:#ffffff2b;color:#fff}
 .leg{display:flex;align-items:baseline;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);color:var(--soft);font-size:14px}
 .leg b{font-size:18px;font-weight:700}
 .leg.mine b{color:var(--ink);font-weight:800}
@@ -140,3 +145,4 @@ time{font-variant-numeric:tabular-nums}
 /* Prochaine actualisation : fine barre au bas de l'en-tête */
 header #refresh{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--sky);opacity:.75;transform:scaleX(0);transform-origin:0 50%;transition:transform 1s linear;pointer-events:none}
 header #refresh[hidden]{display:none}
+#flight:not([hidden])~#list{padding-top:14px}
