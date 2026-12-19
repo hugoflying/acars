@@ -18,32 +18,17 @@ function clean(text) {
   return t.replace(/^(- )?#(M\d|T\d)B?/, '').trim();
 }
 
-// Mise en forme pour l'affichage : indentation, espaces et retours à la ligne forcés. Les mots ne changent pas.
+// Affichage des messages à plusieurs lignes : lignes, indentation et colonnes d'origine.
+// Seul le décalage commun (une tabulation, 8 caractères) est ramené à 2 pour tenir sur un téléphone.
 const TITLE = /^\S{3,4} ((ARR|DEP)\w* )?ATIS\b|^METAR\b|^TAF\b/;
-function layout(text, type) {
-  const raw = text.replace(/\t/g, '        ').split('\n');
-  if (type === 'Chargement') {                                            // tableau : garder les colonnes
-    const pads = raw.slice(1).filter(l => l.trim()).map(l => l.search(/\S/));
-    const cut = pads.length ? Math.min(...pads) : 0;
-    return { table: true, lines: raw.map((l, i) => ({ text: i ? l.slice(cut) : l.trim() })) };
-  }
-  // Largeur à partir de laquelle une ligne a été coupée par la machine, et non par l'auteur.
-  const wrap = type === 'Météo' ? 45 : 32, out = [];
-  let prev = 0, gap = false;
-  raw.forEach((l, i) => {
-    const t = l.trim().replace(/\s+/g, ' ');
-    if (!t) { gap = out.length > 0; prev = 0; return; }
-    if (!i && t === 'FREE TEXT') return;
-    const last = out[out.length - 1], head = /^\/[A-Z][A-Z ]+$/.test(t);
-    const cloud = /^(FEW|SCT|BKN|OVC|NSC|VV)\b/.test(t);
-    if (last && !gap && !head && !last.head) {
-      if (last.title && /^\d{4}Z$/.test(t) || prev >= wrap) { last.text += ' ' + t; prev = t.length; return; }
-      if (cloud && /^CLD\b/.test(last.text)) { last.text += (last.text === 'CLD' ? ' ' : ', ') + t; prev = 0; return; }
-    }
-    out.push({ text: head ? t.slice(1) : t, head, title: !out.length && TITLE.test(t), gap });
-    prev = t.length; gap = false;
+function layout(text) {
+  const raw = text.split('\n').map(l => { let o = ''; for (const c of l) o += c === '\t' ? ' '.repeat(8 - o.length % 8) : c; return o.trimEnd(); });
+  const pads = raw.slice(1).filter(Boolean).map(l => l.search(/\S/));
+  const common = pads.length ? Math.min(...pads) : 0, cut = Math.max(0, common - 2);
+  return raw.map((l, i) => {
+    const t = l.trim();
+    return { text: t, pad: t && i ? l.search(/\S/) - cut : 0, strong: /^\/[A-Z][A-Z ]+$/.test(t) || !i && TITLE.test(t) };
   });
-  return { table: false, lines: out };
 }
 
 // Vrai si le message contient du texte écrit : des mots, pas seulement des chiffres ou des codes.
@@ -199,8 +184,12 @@ function bubble(m, main) {
   }
   const up = m.dir === 'uplink', li = el('li', up ? 'msg up' : 'msg'), time = el('time', '', HOUR.format(m.t) + ' UTC');
   const other = m.flight !== main.flight || m.tail !== main.tail ? m.flight || (m.tail !== main.tail ? m.tail : '') : '';
-  const { table, lines } = layout(m.text, m.type);
-  const body = el('div', table ? 'body table' : 'body', ...lines.map(l => el('div', [l.head || l.title ? 'strong' : '', l.gap || l.head ? 'gap' : ''].join(' ').trim(), l.text)));
+  const lines = layout(m.text), table = lines.length > 1;
+  const body = el('div', table ? 'body table' : 'body', ...lines.map(l => {
+    const e = el('div', l.strong ? 'strong' : '', l.text);
+    e.style.setProperty('--pad', l.pad);      // la suite d'une ligne trop longue reste sous son début
+    return e;
+  }));
   li.append(el('p', '', el('b', '', up ? 'Sol' : 'Avion'), time, ...(m.type === 'Autres' ? [] : [el('span', '', m.type)]), ...(other ? [el('span', '', other)] : [])), body);
   if (lines.length > 10 || m.text.length > 420) {
     const b = el('button', 'open', 'Tout afficher');
