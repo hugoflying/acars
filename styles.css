@@ -127,7 +127,7 @@ time{font-variant-numeric:tabular-nums}
 .msg.off p,.msg.off b,.event.off,.event.off time{color:var(--soft)}
 .event.off{font-weight:500}
 .body .gap{height:.65em;min-height:0}
-/* VOL / IMMAT, dans la carte */
+/* Ce vol / Cette immat, dans la carte */
 .scope{flex:0 0 calc(100% + 16px);display:flex;gap:3px;margin:8px -8px 0;padding:3px;border-radius:13px;background:#0003}
 .scope button{flex:1;min-height:40px;padding:0 8px;border-radius:10px;color:#ffffffd0;font-size:15px;font-weight:600}
 .scope button span{margin-left:7px;opacity:.75;font-weight:500}
