@@ -11,10 +11,18 @@ PWA : messages ACARS d'un avion, par immatriculation ou callsign, filtrables par
 
 Projet Pages > Settings > Variables and Secrets > ajouter le secret `AIRFRAMES_KEY`, puis relancer un déploiement. Aucun code à modifier.
 
+## Notifications des avions suivis
+
+- `wrangler.jsonc` relie le site à la base D1 `acars-push` (tables : `schema.sql`). Ce fichier remplace les liaisons du tableau de bord ; les secrets, eux, restent dans le tableau de bord.
+- `push.js` : abonnements, surveillance, envoi. `lib.js` : lecture des messages, commune à l'app et au serveur.
+- `cron/` : petit Worker séparé qui appelle `/api/tick` chaque minute. Installation :
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hugoflying/acars/tree/main/cron)
+
 ## Réglages
 
-- Types de message : liste `TYPES` dans `app.js`.
-- Tri entre messages lisibles et codés : fonction `readable` dans `app.js`, labels ignorés dans `SKIP` de `_worker.js`.
+- Types de message : liste `TYPES` dans `lib.js`.
+- Tri entre messages lisibles et codés : fonction `readable` dans `lib.js`, labels ignorés dans `SKIP` de `_worker.js`.
 - Compagnies (équivalence IATA / OACI) : `AIRLINES` dans `_worker.js`.
 - Actualisation : 60 s par recherche et 2 min pour les avions suivis (10 au maximum), fonctions `tick` et `poll` dans `app.js`.
 - Barre du bas d'Android : `theme_color` de `manifest.webmanifest` (une seule couleur possible, pas de version claire / sombre).

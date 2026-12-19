@@ -1,5 +1,6 @@
 'use strict';
 {
+const { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf } = window.ACARS;
 const $ = id => document.getElementById(id);
 const form = $('form'), input = $('q'), clear = $('clear'), types = $('types'), statusEl = $('status'), recent = $('recent'), flight = $('flight'), list = $('list'), more = $('more');
 const foot = $('foot'), hero = $('hero'), bar = $('bar'), root = document.documentElement;
@@ -8,159 +9,6 @@ const followed = $('followed'), star = $('follow'), pill = $('pill');
 // Appli installée sur iPhone : ne jamais toucher à l'adresse. Avec iOS 26, chaque changement
 // (pushState / replaceState) fait revenir le dégradé flou sous la barre d'état.
 const setUrl = q => { if (window.ACARS_API || navigator.standalone === true) return; history.replaceState(null, '', q ? '?q=' + encodeURIComponent(q) : location.pathname); };
-
-/* ---------- Lecture des messages ---------- */
-
-// Retire les en-têtes techniques, sans toucher au contenu.
-function clean(text) {
-  let t = text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
-  if (/^\/[A-Z0-9]{7}\.TI2\//.test(t)) t = t.replace(/^\/[A-Z0-9]{7}\.TI2\//, '').replace(/[0-9A-F]{4}$/, '');
-  t = t.replace(/^(QU|01)[A-Z0-9]{5,8}~1([A-Z]{3}\d{8})?\s*/, '');               // adresse réseau en première ligne
-  return t.replace(/^(- )?#(M\d|T\d)B?/, '').trim();
-}
-
-// Affichage des messages à plusieurs lignes : lignes, indentation et colonnes d'origine.
-// Seul le décalage commun (une tabulation, 8 caractères) est ramené à 2 pour tenir sur un téléphone.
-const TITLE = /^\S{3,4} ((ARR|DEP)\w* )?ATIS\b|^METAR\b|^TAF\b/;
-function layout(text) {
-  const raw = text.split('\n').map(l => { let o = ''; for (const c of l) o += c === '\t' ? ' '.repeat(8 - o.length % 8) : c; return o.trimEnd(); });
-  const pads = raw.slice(1).filter(Boolean).map(l => l.search(/\S/));
-  const common = pads.length ? Math.min(...pads) : 0, cut = Math.max(0, common - 2);
-  return raw.map((l, i) => {
-    const t = l.trim();
-    return { text: t, pad: t && i ? l.search(/\S/) - cut : 0, strong: /^\/[A-Z][A-Z ]+$/.test(t) || !i && TITLE.test(t) };
-  });
-}
-
-// Vrai si le message contient du texte écrit : des mots, pas seulement des chiffres ou des codes.
-function readable(t) {
-  const up = t.toUpperCase();
-  if (/\bWEATHER REPORT\b/.test(up)) return false;                      // bulletins météo : non voulus
-  if (/\b(METAR|SPECI|TAF|SIGMET|NOTAM|ATIS)\b/.test(up) && /\s/.test(up)) return true;
-  if (/^[A-Z]{6,14}[.!?]?$/.test(up)) return true;                      // un seul mot : THANKS
-  if (!/\s/.test(t)) return false;
-  if (/LOAD ?SHEET|FINAL WEIGHTS|\bZFW\b|\b(PSGRS|PAX)\b[\s\S]*\bCREW\b/.test(up)) return true;
-  // Un mot est entouré d'espaces ou de virgules : « VENER » dans « 30.0/VENER /MOP-07 » n'en est pas un.
-  const words = up.split(/[\s,]+/).map(w => w.replace(/^[^A-Z0-9]+|[.:;!?)]+$/g, '')).filter(w => /^[A-Z']{3,14}$/.test(w) && /[AEIOUY]/.test(w) && !/^(ETA|ETD|FOB|ALT|UTC|DEP|DES|POS|GS|CAS|SAT|TAS|LAT|LON)$/.test(w));
-  // Les mots doivent peser assez lourd : écarte les reports de position, presque tout en chiffres.
-  if (words.join('').length / t.replace(/\s/g, '').length < .25) return false;
-  return words.length >= 3 || words.filter(w => w.length >= 4).length >= 2;
-}
-
-// Out / Off / On / In : les formats codés connus sont traduits en clair.
-const EVENTS = { OUT: 'Départ bloc', OFF: 'Décollage', ON: 'Atterrissage', IN: 'Arrivée bloc' };
-const Q = { QP: 'OUT', QQ: 'OFF', QR: 'ON', QS: 'IN' };
-const CLOCK = '([01]\\d|2[0-3])([0-5]\\d)';
-function event(label, t) {
-  let m;
-  if (Q[label] && (m = new RegExp(`^[A-Z]{4}[A-Z]{4}${CLOCK}`).exec(t))) return [EVENTS[Q[label]], `${m[1]}:${m[2]}`, /QP|QQ/.test(label) ? t.slice(0, 4) : t.slice(4, 8)];
-  if ((m = /^-*(OUT|OFF|ON|IN)N? ?(?:REPORT|RPT)\b/.exec(t))) {
-    const h = new RegExp(`\\b${m[1]} ${CLOCK}`).exec(t.slice(m[0].length));
-    const out = m[1] === 'OUT' || m[1] === 'OFF';
-    const ap = (out ? /\b(?:DEP|FROM|ORIG)[ :/]+([A-Z]{4})\b/ : /\b(?:ARR|DEST|DES|TO)[ :/]+([A-Z]{4})\b/).exec(t);
-    if (h) return [EVENTS[m[1]], `${h[1]}:${h[2]}`, ap ? ap[1] : ''];
-  }
-  return null;
-}
-
-// Report automatique (label 16) : « heure,altitude,ETA,carburant,position ». Seule l'ETA est gardée.
-function etaOf(label, t) {
-  const m = label === '16' && new RegExp(`^\\d{4,6},\\d*,${CLOCK},\\s*\\d*,`).exec(t);
-  return m ? `${m[1]}:${m[2]}` : '';
-}
-
-// Types, déduits du label et du texte. La première règle qui correspond l'emporte.
-const TYPES = [
-  ['Chargement', (l, t) => /LOAD ?SHEET|\bZFW\b|FINAL WEIGHTS|\b(PSGRS|PAX)\b[\s\S]*\bCREW\b/.test(t)],
-  ['Météo', (l, t) => l === 'A9' || /\b(METAR|TAF|SIGMET|SPECI|ATIS|QNH)\b/.test(t)],
-  ['ATC', (l, t) => /^(A1|B1|A2|B2|A3|B3|A4|B4)$/.test(l) || /\b(CLRD|CLEARED|SQUAWK|CTOT|SLOT)\b/.test(t)],
-  ['Retard', (l, t) => /\b(DELAY|DELAYED|DLA|DLY|PLTDLA|LATE)\b/.test(t)],
-  ['Technique', (l, t) => /\b(FAULT|FAIL|FAILED|INOP|MEL|ACMS|MAINT|MAINTENANCE)\b/.test(t) || /^#?CFB/.test(t)],
-];
-
-// Les longs messages partent en blocs de 220 caractères : lettres de bloc consécutives vers l'avion (C, D, E…),
-// dernière lettre du numéro de message vers le sol (M30A, M30B…). Les blocs sont remis bout à bout.
-const HEAD = /^(QU|01)[A-Z0-9]{5,8}~1/;
-const after = c => c === 'Z' ? 'A' : String.fromCharCode(c.charCodeAt(0) + 1);
-function join(raw) {
-  const uniq = new Map();
-  for (const m of raw) {
-    const k = [m.tail, m.dir, m.label, m.block, m.no, m.text.replace(/\s+/g, ' ').trim()].join('|');
-    const o = uniq.get(k);
-    if (!o || Math.abs(Date.parse(o.at) - Date.parse(m.at)) > 180000) uniq.set(o ? k + m.id : k, m);
-  }
-  const all = [...uniq.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), used = new Set(), out = [];
-  for (const m of all) {
-    if (used.has(m)) continue;
-    let text = m.text, last = m;
-    while (last.text.length >= 210 && last.text.length <= 225) {
-      const up = last.dir === 'uplink', id = up ? last.block : last.no;
-      if (!/[A-Z]$/.test(id || '')) break;
-      const want = id.slice(0, -1) + after(id.slice(-1));
-      const next = all.find(n => !used.has(n) && n !== last && n.tail === last.tail && n.dir === last.dir && n.label === last.label
-        && (up ? n.block : n.no) === want && !(up && HEAD.test(n.text)) && Date.parse(n.at) >= Date.parse(last.at) - 5000 && Date.parse(n.at) - Date.parse(last.at) < 60000);
-      if (!next) break;
-      used.add(next); text += next.text; last = next;
-    }
-    out.push(last === m ? m : { ...m, text });
-  }
-  return out;
-}
-
-// Vol en cours : le plus récent des messages qui portent un numéro de vol, s'il n'est pas trop vieux.
-function mainOf(raw) {
-  const top = raw[0], f = raw.find(m => m.flight);
-  return f && Date.parse(top.at) - Date.parse(f.at) < 3 * 3600000 ? f : top;
-}
-
-// « 07:14 » reçu à l'instant t → date complète (passe minuit si besoin).
-function moment(hhmm, t) {
-  const [h, m] = hhmm.split(':').map(Number), d = new Date(t);
-  const at = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, m);
-  return at < t - 12 * 3600000 ? at + 86400000 : at > t + 12 * 3600000 ? at - 86400000 : at;
-}
-
-function build(raw) {
-  const texts = [], events = [], etas = new Map();
-  for (const m of join(raw.filter(m => m.text))) {
-    const t = Date.parse(m.at), label = (m.label || '').toUpperCase(), text = clean(m.text), flat = text.replace(/\s+/g, ' ');
-    const e = etaOf(label, text);
-    if (e) { const o = etas.get(m.flight); if (!o || t > o.t) etas.set(m.flight, { t, at: moment(e, t) }); continue; }
-    const ev = event(label, text);
-    if (ev) {
-      if (!ev[2] && /^A/.test(ev[0])) ev[2] = m.to || '';               // arrivée : destination du vol
-      const at = moment(ev[1], t), key = [m.tail, m.flight, ev[0], ev[1]].join('|');
-      if (!events.some(x => x.key === key && Math.abs(x.at2 - at) < 3600000)) events.push({ ...m, t, text, flat, ev, at2: at, key, type: 'Mouvements' });
-    } else if (flat) texts.push({ ...m, t, text, flat, label });
-  }
-  // Un même message est capté par plusieurs stations, parfois coupé : seule la version la plus complète reste.
-  texts.sort((a, b) => b.flat.length - a.flat.length);
-  const kept = [];
-  for (const m of texts) {
-    const host = kept.find(x => x.tail === m.tail && x.dir === m.dir && Math.abs(x.t - m.t) < 180000 && (x.flat === m.flat || m.flat.length >= 20 && x.flat.includes(m.flat)));
-    if (host) { host.t = Math.min(host.t, m.t); if (m.mine && !host.mine) Object.assign(host, { mine: true, flight: m.flight }); continue; }
-    kept.push(m);
-  }
-  const rows = kept.filter(m => readable(m.text)).map(m => {
-    const up = m.text.toUpperCase();
-    return { ...m, key: [m.tail, m.dir, m.flat.slice(0, 80)].join('|'), type: (TYPES.find(([, f]) => f(m.label, up)) || ['Autres'])[0] };
-  });
-  return { rows: rows.concat(events).sort((a, b) => b.t - a.t), etas };
-}
-
-// Résumé d'un vol : destination, ETA ou arrivée, dernier message. Sert à la carte et aux avions suivis.
-function summary(all, { rows: every, etas }) {
-  const raw = own(all), rows = own(every);
-  if (!raw.length) return null;
-  const m = mainOf(raw), same = raw.filter(r => r.flight === m.flight && r.tail === m.tail);
-  const down = rows.find(r => r.ev && r.flight === m.flight && r.tail === m.tail && /Atterrissage|Arrivée/.test(r.ev[0]));
-  const last = rows[0];
-  return {
-    tail: m.tail, flight: m.flight, to: same.find(r => r.to)?.to || '', eta: etas.get(m.flight) || null,
-    down: down ? { at: down.at2, name: down.ev[0] } : null,
-    last: last ? { t: last.t, who: last.ev ? '' : last.dir === 'uplink' ? 'Sol' : 'Avion', text: last.ev ? `${last.ev[0]} ${last.ev[2] ? last.ev[2] + ' ' : ''}${last.ev[1]} UTC` : last.flat.slice(0, 120) } : null,
-  };
-}
 
 /* ---------- Données ---------- */
 const call = window.ACARS_API || (async params => {
@@ -230,25 +78,6 @@ async function load() {
 function progress() {
   if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
-const merge = (a, b) => { const ids = new Set(a.map(m => m.id)); return a.concat(b.filter(m => !ids.has(m.id))).sort((x, y) => Date.parse(y.at) - Date.parse(x.at)); };
-// Rattache les messages d'un avion à leur vol ; mine : c'est le callsign recherché. Un message sans callsign prend celui
-// qui l'encadre, ou celui du repère le plus proche à moins de 6 h. Sinon son vol reste inconnu.
-function ofFlight(air, hits, ident) {
-  const marks = new Map();
-  for (const m of merge(air, hits)) if (m.flight) { if (!marks.has(m.tail)) marks.set(m.tail, []); marks.get(m.tail).push([Date.parse(m.at), m.flight]); }
-  return air.map(m => {
-    let flight = m.flight;
-    if (!flight) {
-      const t = Date.parse(m.at), all = marks.get(m.tail) || [];               // du plus récent au plus ancien
-      const next = all.findLast(k => k[0] >= t), prev = all.find(k => k[0] <= t);
-      const near = !prev ? next : !next ? prev : t - prev[0] <= next[0] - t ? prev : next;
-      const inside = prev && next && prev[1] === next[1] && next[0] - prev[0] < 16 * 3600000;
-      if (inside || near && Math.abs(near[0] - t) < 6 * 3600000) flight = near[1];
-    }
-    return { ...m, flight, mine: flight === ident };
-  });
-}
-const own = raw => raw.filter(m => m.mine !== false);
 // Ajoute des messages reçus. s.hits : trouvés par callsign ; s.air : tous ceux des avions concernés.
 function add(s, messages, tail) {
   const n = s.raw.length;
@@ -391,6 +220,10 @@ function render() {
 
 /* ---------- Actualisation : toutes les minutes, app ouverte ---------- */
 async function poll() {
+  polling = true;
+  try { await pollNow(); } finally { polling = false; }
+}
+async function pollNow() {
   const id = run, s = S;
   s.last = Date.now();
   // Par callsign : l'avion connu est interrogé directement (rapide), le callsign seulement toutes les 10 min.
@@ -423,8 +256,24 @@ function tick() {
   if (S) { if (S.busy || S.error) return; if (Date.now() - S.last >= 60000) poll(); else card(S.sum); }
   else if (Date.now() - followAt >= 120000) refreshFollowed();
 }
-setInterval(tick, 15000);
-document.addEventListener('visibilitychange', tick);
+// Barre sous l'en-tête : se remplit jusqu'à la prochaine actualisation, reste pleine pendant la requête.
+const gauge = $('refresh');
+let gaugeAt = 0, polling = false;
+function fill() {
+  const every = S ? 60000 : 120000, at = S ? S.last : followAt;
+  gauge.hidden = navigator.onLine === false || (S ? S.busy || !!S.error : !tracks().length);
+  const p = polling ? 1 : Math.min(1, Math.max(0, (Date.now() - at) / every));
+  gauge.style.transition = p < gaugeAt ? 'none' : '';            // repart de zéro sans glisser en arrière
+  gauge.style.transform = `scaleX(${gaugeAt = p})`;
+}
+let beats = 0;
+setInterval(() => {
+  if (document.hidden) return;
+  const due = S ? Date.now() - S.last >= 60000 : Date.now() - followAt >= 120000;
+  if (due || ++beats % 15 === 0) tick();
+  fill();
+}, 1000);
+document.addEventListener('visibilitychange', () => { tick(); fill(); });
 
 /* ---------- Avions suivis (sur l'appareil uniquement) ---------- */
 const FOLLOW = 'acars-follow', MAX = 10;
@@ -448,6 +297,8 @@ star.addEventListener('click', () => {
   else if (l.length >= MAX) { statusEl.textContent = `${MAX} avions suivis au maximum. En retirer un pour en ajouter un autre.`; scrollTo(0, 0); return; }
   else { keep([...l, { q: nameOf(S), seen: 0 }]); seen(); }
   star.setAttribute('aria-pressed', String(!on));
+  // Premier suivi : c'est le bon moment pour demander l'autorisation. Jamais redemandé après un refus ou un arrêt.
+  if (!on && pushState() === 'ask' && !pushOff()) enablePush(); else syncPush();
 });
 
 function showFollowed() {
@@ -464,11 +315,85 @@ function showFollowed() {
     if (a) b.append(el('span', 'note', `${HOUR.format(a[0])} UTC. ${a[1]}`));
     b.onclick = () => search(f.q);
     return b;
-  }));
+  }), ...(l.length ? [bell()] : []));
+}
+
+/* ---------- Notifications des avions suivis ----------
+   Le serveur surveille Airframes et prévient le téléphone, même app fermée. Il ne connaît que la liste suivie. */
+const PUSH = 'acars-push';          // 'on' ou 'off' : choix fait sur cet appareil
+let pushNote = '', pushBusy = false;
+const pushSet = v => { try { localStorage.setItem(PUSH, v); } catch {} };
+const pushGet = () => { try { return localStorage.getItem(PUSH); } catch { return null; } };
+const pushOff = () => pushGet() === 'off';
+const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+// 'install' : iPhone hors écran d'accueil ; 'none' : navigateur sans notifications ; 'denied' ; 'on' ; 'ask'
+function pushState() {
+  if (window.ACARS_PUSH) return window.ACARS_PUSH;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return iphone && !navigator.standalone ? 'install' : 'none';
+  if (Notification.permission === 'denied') return 'denied';
+  return Notification.permission === 'granted' && pushGet() === 'on' ? 'on' : 'ask';
+}
+const post = async body => {
+  const r = await fetch('/api/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error('push');
+  return r.json();
+};
+async function subscription(create) {
+  const reg = await navigator.serviceWorker.ready, old = await reg.pushManager.getSubscription();
+  if (old || !create) return old;
+  const { key } = await (await fetch('/api/push')).json();
+  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) });
+}
+async function enablePush() {
+  if (pushBusy) return;
+  pushBusy = true; pushNote = '';
+  try {
+    // iPhone : l'autorisation doit être demandée directement au toucher, avant toute requête.
+    if (await Notification.requestPermission() === 'granted') {
+      const sub = await subscription(true), d = await post({ sub, follows: tracks().map(f => f.q), hello: true });
+      pushSet('on');
+      if (!d.ready) pushNote = 'Le serveur de surveillance n’est pas encore en service.';
+    }
+  } catch { pushNote = 'Activation impossible pour le moment. Réessayer.'; }
+  pushBusy = false;
+  if (!S) showFollowed();
+}
+async function disablePush() {
+  pushSet('off'); pushNote = '';
+  showFollowed();
+  try { const sub = await subscription(false); if (sub) { await post({ sub, follows: [] }); await sub.unsubscribe(); } } catch {}
+}
+// Envoie la liste suivie au serveur, à chaque changement et à chaque ouverture.
+async function syncPush() {
+  if (window.ACARS_PUSH || pushState() !== 'on') return;
+  try { const d = await post({ sub: await subscription(true), follows: tracks().map(f => f.q) }); pushNote = d.ready ? '' : 'Le serveur de surveillance ne répond plus.'; if (!S && pushNote) showFollowed(); } catch {}
+}
+function bell() {
+  const st = pushState(), on = st === 'on';
+  if (st === 'none') return '';
+  const box = el('div', 'bell'), text = el('div', '', el('b', '', 'Notifications'), el('small', '', pushNote || {
+    install: 'Sur iPhone, ajouter d’abord l’app à l’écran d’accueil : Partager, puis « Sur l’écran d’accueil ».',
+    denied: 'Bloquées dans les réglages du téléphone pour cette app.',
+    on: 'À chaque nouveau message d’un avion suivi, même app fermée.',
+    ask: 'Être prévenu des nouveaux messages des avions suivis.',
+  }[st]));
+  box.append(text);
+  if (on || st === 'ask') {
+    const b = el('button', 'switch', el('i', ''));
+    b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(on)); b.setAttribute('aria-label', 'Notifications des avions suivis');
+    b.onclick = () => on ? disablePush() : enablePush();
+    box.append(b);
+  }
+  return box;
 }
 async function refreshFollowed() {
-  const id = run;
   followAt = Date.now();
+  if (!tracks().length) return;
+  polling = true;
+  try { await followedNow(); } finally { polling = false; }
+}
+async function followedNow() {
+  const id = run;
   for (const { q } of tracks()) {
     let sum;
     try { const raw = await latest(q); sum = summary(raw, build(raw)); } catch (e) { if (e.message === 'quota') return; continue; }
@@ -520,7 +445,7 @@ window.ACARS_TEST = { ofFlight, join, summary, arrival, moment, layout, build, r
 /* ---------- Mise à jour automatique ----------
    À l'ouverture, au retour dans l'app et toutes les 10 min : si le site a changé, l'app se recharge
    et reprend la recherche en cours. Jamais pendant une saisie ou un chargement. */
-const FILES = ['/app.js', '/styles.css'], RESUME = 'acars-resume', LAST = 'acars-reload';
+const FILES = ['/app.js', '/lib.js', '/styles.css'], RESUME = 'acars-resume', LAST = 'acars-reload';
 let checked = 0, stale = false;
 function reload() {
   stale = true;
@@ -557,5 +482,8 @@ if ('serviceWorker' in navigator && !window.ACARS_API) {
   addEventListener('pageshow', check);
   input.addEventListener('blur', () => { if (stale) setTimeout(check, 500); });
   setInterval(check, 600000);
+  // Notification touchée alors que l'app est déjà ouverte.
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.q) search(e.data.q); });
+  syncPush();
 }
 }

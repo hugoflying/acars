@@ -2,6 +2,9 @@
 // Clé API (facultative pour l'instant) : variable secrète AIRFRAMES_KEY du projet Pages.
 // Elle reste sur le serveur et n'est jamais envoyée au téléphone.
 
+import './lib.js';
+import { push } from './push.js';
+
 const API = 'https://api.airframes.io/v1/messages/search';
 const LIMIT = 100;
 // Labels techniques ou chiffrés, jamais lisibles : écartés dès la requête.
@@ -64,17 +67,10 @@ const json = (body, status = 200, extra = {}) => new Response(JSON.stringify(bod
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra },
 });
 
-async function messages(request, env) {
-  if (request.method !== 'GET') return json({ error: 'format' }, 405);
-  const p = new URL(request.url).searchParams;
-  const who = parse(p.get('q'));
-  if (!who) return json({ error: 'format' }, 400);
-  const plan = PLAN[who.field], name = p.get('win') || plan[0];
-  const win = Object.hasOwn(WINDOWS[who.field], name) ? WINDOWS[who.field][name] : null;
-  if (!win) return json({ error: 'format' }, 400);
-  const iso = h => new Date(Date.now() - h * 3600000).toISOString();
-  const before = /^\d{1,18}$/.test(p.get('before') || '') ? Number(p.get('before')) : undefined;
-
+// Une requête Airframes. Renvoie { messages, next }, ou lève une erreur { code, status, wait }.
+const fail = (code, status, wait) => Object.assign(new Error(code), { code, status, wait });
+export async function query(env, who, name, before) {
+  const win = WINDOWS[who.field][name], iso = h => new Date(Date.now() - h * 3600000).toISOString();
   let r;
   try {
     r = await fetch(API, {
@@ -88,26 +84,41 @@ async function messages(request, env) {
       }),
       signal: AbortSignal.timeout(28000),
     });
-  } catch { return json({ error: 'indisponible' }, 502); }
-
-  if (r.status === 401 || r.status === 403) return json({ error: 'cle' }, 502);
-  if (r.status === 422) return json({ error: 'lent' }, 504);
-  if (r.status === 429) return json({ error: 'quota', wait: Number(r.headers.get('retry-after')) || undefined }, 429);
-  if (!r.ok) return json({ error: 'indisponible' }, 502);
-  const d = await r.json().catch(() => null);
-  if (!Array.isArray(d?.messages)) return json({ error: 'indisponible' }, 502);
-  return json({
-    field: who.field,
-    as: who.as, number: who.number,
+  } catch { throw fail('indisponible', 502); }
+  if (r.status === 401 || r.status === 403) throw fail('cle', 502);
+  if (r.status === 422) throw fail('lent', 504);
+  if (r.status === 429) throw fail('quota', 429, Number(r.headers.get('retry-after')) || undefined);
+  const d = r.ok ? await r.json().catch(() => null) : null;
+  if (!Array.isArray(d?.messages)) throw fail('indisponible', 502);
+  return {
     // Par callsign, ne garder que les messages qui portent exactement ce callsign.
     messages: d.messages.map(slim).filter(m => !who.as || m.flight === who.as),
     next: who.field === 'tail' && d.messages.length >= LIMIT ? d.next_before_id : null,
-    plan,
-  });
+  };
+}
+
+async function messages(request, env) {
+  if (request.method !== 'GET') return json({ error: 'format' }, 405);
+  const p = new URL(request.url).searchParams;
+  const who = parse(p.get('q'));
+  if (!who) return json({ error: 'format' }, 400);
+  const plan = PLAN[who.field], name = p.get('win') || plan[0];
+  if (!Object.hasOwn(WINDOWS[who.field], name)) return json({ error: 'format' }, 400);
+  const before = /^\d{1,18}$/.test(p.get('before') || '') ? Number(p.get('before')) : undefined;
+  try {
+    const d = await query(env, who, name, before);
+    return json({ field: who.field, as: who.as, number: who.number, messages: d.messages, next: d.next, plan });
+  } catch (e) {
+    if (!e.code) throw e;
+    return json({ error: e.code, wait: e.wait }, e.status);
+  }
 }
 
 export default {
-  fetch(request, env) {
-    return new URL(request.url).pathname === '/api/messages' ? messages(request, env) : env.ASSETS.fetch(request);
+  fetch(request, env, ctx) {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/messages') return messages(request, env);
+    if (path === '/api/push' || path === '/api/tick') return push(request, env, path, { json, parse, query });
+    return env.ASSETS.fetch(request);
   },
 };

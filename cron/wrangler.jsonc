@@ -1,0 +1,7 @@
+{
+  "name": "acars-cron",
+  "main": "index.js",
+  "compatibility_date": "2026-06-01",
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["* * * * *"] }
+}

@@ -1,0 +1,7 @@
+// Configuration du projet Cloudflare Pages « acars ».
+{
+  "name": "acars",
+  "pages_build_output_dir": "./",
+  "compatibility_date": "2026-06-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "acars-push", "database_id": "7b041340-a2e4-48d4-b1b0-3d0a0241e308" }]
+}
