@@ -18,6 +18,34 @@ function clean(text) {
   return t.replace(/^(- )?#(M\d|T\d)B?/, '').trim();
 }
 
+// Mise en forme pour l'affichage : indentation, espaces et retours à la ligne forcés. Les mots ne changent pas.
+const TITLE = /^\S{3,4} ((ARR|DEP)\w* )?ATIS\b|^METAR\b|^TAF\b/;
+function layout(text, type) {
+  const raw = text.replace(/\t/g, '        ').split('\n');
+  if (type === 'Chargement') {                                            // tableau : garder les colonnes
+    const pads = raw.slice(1).filter(l => l.trim()).map(l => l.search(/\S/));
+    const cut = pads.length ? Math.min(...pads) : 0;
+    return { table: true, lines: raw.map((l, i) => ({ text: i ? l.slice(cut) : l.trim() })) };
+  }
+  // Largeur à partir de laquelle une ligne a été coupée par la machine, et non par l'auteur.
+  const wrap = type === 'Météo' ? 45 : 32, out = [];
+  let prev = 0, gap = false;
+  raw.forEach((l, i) => {
+    const t = l.trim().replace(/\s+/g, ' ');
+    if (!t) { gap = out.length > 0; prev = 0; return; }
+    if (!i && t === 'FREE TEXT') return;
+    const last = out[out.length - 1], head = /^\/[A-Z][A-Z ]+$/.test(t);
+    const cloud = /^(FEW|SCT|BKN|OVC|NSC|VV)\b/.test(t);
+    if (last && !gap && !head && !last.head) {
+      if (last.title && /^\d{4}Z$/.test(t) || prev >= wrap) { last.text += ' ' + t; prev = t.length; return; }
+      if (cloud && /^CLD\b/.test(last.text)) { last.text += (last.text === 'CLD' ? ' ' : ', ') + t; prev = 0; return; }
+    }
+    out.push({ text: head ? t.slice(1) : t, head, title: !out.length && TITLE.test(t), gap });
+    prev = t.length; gap = false;
+  });
+  return { table: false, lines: out };
+}
+
 // Vrai si le message contient du texte écrit : des mots, pas seulement des chiffres ou des codes.
 function readable(t) {
   const up = t.toUpperCase();
@@ -170,10 +198,9 @@ function bubble(m, main) {
     return el('li', 'event', el('span', '', m.ev[0] + ' ', t));
   }
   const up = m.dir === 'uplink', li = el('li', up ? 'msg up' : 'msg'), time = el('time', '', HOUR.format(m.t) + ' UTC');
-  const other = m.flight !== main.flight || m.tail !== main.tail ? m.flight || m.tail : '';
-  const lines = m.text.split('\n');
-  // Tableaux (chargement, météo…) en chasse fixe, phrases en texte courant.
-  const body = el('div', lines.length > 3 || m.type === 'Chargement' ? 'table' : '', m.text);
+  const other = m.flight !== main.flight || m.tail !== main.tail ? m.flight || (m.tail !== main.tail ? m.tail : '') : '';
+  const { table, lines } = layout(m.text, m.type);
+  const body = el('div', table ? 'body table' : 'body', ...lines.map(l => el('div', [l.head || l.title ? 'strong' : '', l.gap || l.head ? 'gap' : ''].join(' ').trim(), l.text)));
   li.append(el('p', '', el('b', '', up ? 'Sol' : 'Avion'), time, ...(m.type === 'Autres' ? [] : [el('span', '', m.type)]), ...(other ? [el('span', '', other)] : [])), body);
   if (lines.length > 10 || m.text.length > 420) {
     const b = el('button', 'open', 'Tout afficher');
@@ -264,7 +291,7 @@ $('theme').addEventListener('click', () => {
 });
 tint();
 
-window.ACARS_TEST = { build, readable, clean, event, etaOf };
+window.ACARS_TEST = { layout, build, readable, clean, event, etaOf };
 const first = window.ACARS_FIRST || new URLSearchParams(location.search).get('q');
 if (first) search(first); else home();
 if ('serviceWorker' in navigator && !window.ACARS_API) navigator.serviceWorker.register('/sw.js').catch(() => {});
