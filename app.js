@@ -2,7 +2,11 @@
 {
 const $ = id => document.getElementById(id);
 const form = $('form'), input = $('q'), clear = $('clear'), types = $('types'), statusEl = $('status'), recent = $('recent'), flight = $('flight'), list = $('list'), more = $('more');
-const root = document.documentElement;
+const foot = $('foot'), hero = $('hero'), bar = $('bar'), root = document.documentElement;
+
+// Appli installée sur iPhone : ne jamais toucher à l'adresse. Avec iOS 26, chaque changement
+// (pushState / replaceState) fait revenir le dégradé flou sous la barre d'état.
+const setUrl = q => { if (window.ACARS_API || navigator.standalone === true) return; history.replaceState(null, '', q ? '?q=' + encodeURIComponent(q) : location.pathname); };
 
 /* ---------- Lecture des messages ---------- */
 
@@ -129,7 +133,7 @@ function search(q) {
   input.value = q;
   input.blur();
   scrollTo(0, 0);
-  if (!window.ACARS_API) history.replaceState(null, '', '?q=' + encodeURIComponent(q));
+  setUrl(q);
   load(true);
 }
 
@@ -173,7 +177,7 @@ function bubble(m, main) {
 }
 
 function render() {
-  document.body.classList.remove('home');
+  if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; bar.prepend(form); }
   clear.hidden = false; recent.hidden = true;
   const { rows, eta } = build(S.raw);
   card(eta);
@@ -182,7 +186,7 @@ function render() {
   for (const m of rows) counts.set(m.type, (counts.get(m.type) || 0) + 1);
   if (!counts.has(S.type)) S.type = '';
   const keep = types.scrollLeft;
-  types.hidden = counts.size < 2;
+  foot.hidden = counts.size < 2;
   types.replaceChildren(...[['', rows.length], ...[...counts].sort((a, b) => (a[0] === 'Autres') - (b[0] === 'Autres') || b[1] - a[1])].map(([name, n]) => {
     const b = el('button', '', name || 'Tous', el('span', '', String(n)));
     b.type = 'button';
@@ -224,10 +228,10 @@ const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; 
 function remember(q) { try { localStorage.setItem(KEY, JSON.stringify([q, ...saved().filter(x => x !== q)].slice(0, 5))); } catch {} }
 function home() {
   run++; S = null;
-  document.body.classList.add('home');
-  clear.hidden = flight.hidden = types.hidden = more.hidden = true;
+  hero.hidden = false; bar.querySelector('.name').hidden = false; hero.append(form);
+  clear.hidden = flight.hidden = foot.hidden = more.hidden = true;
   statusEl.textContent = ''; list.replaceChildren();
-  if (!window.ACARS_API) history.replaceState(null, '', location.pathname);
+  setUrl('');
   const r = window.ACARS_RECENT || saved();
   recent.hidden = !r.length;
   recent.replaceChildren(el('p', '', 'Récents'), ...r.map(q => { const b = el('button', '', q, svg('m9 6 6 6-6 6')); b.type = 'button'; b.onclick = () => search(q); return b; }));
@@ -239,14 +243,14 @@ clear.addEventListener('click', () => { input.value = ''; home(); input.focus();
 /* ---------- Thème : celui du téléphone par défaut, le bouton l'inverse ---------- */
 const system = matchMedia('(prefers-color-scheme:dark)');
 const dark = () => root.dataset.theme ? root.dataset.theme === 'dark' : system.matches;
-const tint = () => document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark() ? '#080b16' : '#f3f5fa');
+const metas = [...document.querySelectorAll('meta[name=theme-color]')], auto = metas.map(m => m.content);
+const tint = () => metas.forEach((m, i) => { m.content = root.dataset.theme ? (dark() ? '#0a1124' : '#082B50') : auto[i]; });
 $('theme').addEventListener('click', () => {
-  const next = dark() ? 'light' : 'dark', auto = (next === 'dark') === system.matches;
-  if (auto) delete root.dataset.theme; else root.dataset.theme = next;
-  try { if (auto) localStorage.removeItem('acars-theme'); else localStorage.setItem('acars-theme', next); } catch {}
+  const next = dark() ? 'light' : 'dark', same = (next === 'dark') === system.matches;
+  if (same) delete root.dataset.theme; else root.dataset.theme = next;
+  try { if (same) localStorage.removeItem('acars-theme'); else localStorage.setItem('acars-theme', next); } catch {}
   tint();
 });
-system.addEventListener('change', tint);
 tint();
 
 window.ACARS_TEST = { readable, clean, event, etaOf };
