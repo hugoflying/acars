@@ -118,6 +118,7 @@ const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (c
 const svg = (d, cls) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls); p.setAttribute('d', d); s.append(p); return s; };
 const DAY = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const HOUR = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+const DATE = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 const PARIS = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
 const lasts = ms => { const n = Math.max(0, Math.round(ms / 60000)); return n < 1 ? 'moins d’une minute' : n < 60 ? `${n} min` : n < 1440 ? `${Math.floor(n / 60)} h${n % 60 ? ' ' + String(n % 60).padStart(2, '0') : ''}` : `${Math.floor(n / 1440)} j`; };
 
@@ -142,10 +143,10 @@ function card(s) {
 
 function bubble(m, main) {
   if (m.ev) {
-    const t = el('time', '', m.ev[1] + ' UTC');
+    const t = el('time', '', `${DATE.format(m.at2)} · ${m.ev[1]} UTC`);
     return el('li', 'event' + (S.fresh.has(m.key) ? ' fresh' : '') + (m.mine === false ? ' off' : ''), el('span', '', m.ev[0] + ' ', ...(m.ev[2] ? [m.ev[2] + ' '] : []), t));
   }
-  const up = m.dir === 'uplink', li = el('li', (up ? 'msg up' : 'msg') + (m.mine === false ? ' off' : '') + (S.fresh.has(m.key) ? ' fresh' : '')), time = el('time', '', HOUR.format(m.t) + ' UTC');
+  const up = m.dir === 'uplink', li = el('li', (up ? 'msg up' : 'msg') + (m.mine === false ? ' off' : '') + (S.fresh.has(m.key) ? ' fresh' : '')), time = el('time', '', `${DATE.format(m.t)} · ${HOUR.format(m.t)} UTC`);
   const other = S.ident ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
   const lines = layout(m.text), table = lines.length > 1;
   const body = el('div', table ? 'body table' : 'body', ...lines.map(l => {
