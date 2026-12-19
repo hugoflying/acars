@@ -7,7 +7,7 @@
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 /* iOS teinte l'heure et la batterie avec la couleur de la page */
-html{background:var(--bar);-webkit-text-size-adjust:100%}
+html{background:var(--bar);overflow-anchor:none;-webkit-text-size-adjust:100%}
 /* Appli installée sur iPhone : page allongée de la barre d'état pour éviter une bande vide en bas */
 @media(display-mode:standalone){
   html{min-height:calc(100vh + var(--safe-t));background:linear-gradient(to bottom,var(--bar) 0 50%,var(--bg) 50% 100%)}
@@ -23,9 +23,10 @@ svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:
 header{position:fixed;top:0;left:0;right:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:calc(var(--bar-h) + var(--safe-t));padding:var(--safe-t) max(14px,calc((100% - 732px)/2)) 0;background:var(--bar);color:var(--bar-ink)}
 header :focus-visible{outline-color:var(--sky)}
 .name{font-weight:800;font-size:1.05rem;letter-spacing:-.01em}
-#theme{flex:none;display:grid;place-items:center;width:44px;height:44px;margin-right:-10px}
+#theme,#follow{flex:none;display:grid;place-items:center;width:44px;height:44px;margin-right:-10px}
 #back{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 -6px 0 -14px}
 #back svg{width:26px;height:26px;stroke-width:2.4}
+#follow[aria-pressed=true] svg{fill:currentColor}
 .moon{display:none}
 :root[data-theme=dark] .moon{display:block}:root[data-theme=dark] .sun{display:none}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .moon{display:block}:root:not([data-theme=light]) .sun{display:none}}
@@ -70,6 +71,27 @@ footer::after{content:"";position:absolute;left:0;right:0;top:100%;height:140px;
 #types button[aria-pressed=true]::before{content:"";position:absolute;top:0;left:14px;right:14px;height:3px;border-radius:0 0 3px 3px;background:var(--sky)}
 #types span{margin-left:5px;font-weight:600;font-variant-numeric:tabular-nums}
 @media(min-width:820px){footer{padding-bottom:max(0px,calc(var(--safe-b) - 20px))}#types button{min-height:56px}}
+
+dd small{font-size:14px;font-weight:600;opacity:.85}
+.age{flex-basis:100%;font-size:14px;opacity:.85}
+#flight .age{margin-top:2px}
+#flight .old{opacity:1;color:#ffd27a}
+
+#followed{display:grid;gap:10px;padding-top:24px}
+#followed p{margin:0;color:var(--soft);font-size:14px}
+#followed button{display:grid;gap:2px;width:100%;padding:13px 16px 14px;border-radius:18px;background:var(--card);box-shadow:var(--shade);text-align:left}
+.row{display:flex;align-items:baseline;gap:10px}
+.row b{flex:none;font-size:18px;font-weight:800;letter-spacing:-.01em}
+.sub,.last,.note{color:var(--soft);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{flex:1}
+.eta{flex:none;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--accent)}
+.note{font-size:14px}
+.eta.old{color:var(--soft)}
+.last.new{color:var(--ink);font-weight:700}
+.last.new::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;background:var(--sky)}
+#pill{position:fixed;left:50%;top:calc(var(--bar-h) + var(--safe-t) + 10px);transform:translateX(-50%);z-index:29;min-height:44px;padding:0 20px;border-radius:22px;background:var(--accent);color:var(--bg);font-weight:700;box-shadow:0 6px 20px #0006}
+.msg .new{color:var(--accent);font-weight:700}
+.event.fresh{color:var(--accent)}
 
 #status{margin:22px 4px;color:var(--soft);text-wrap:pretty}
 #status:empty{display:none}

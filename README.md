@@ -16,6 +16,8 @@ Projet Pages > Settings > Variables and Secrets > ajouter le secret `AIRFRAMES_K
 - Types de message : liste `TYPES` dans `app.js`.
 - Tri entre messages lisibles et codés : fonction `readable` dans `app.js`, labels ignorés dans `SKIP` de `_worker.js`.
 - Compagnies (équivalence IATA / OACI) : `AIRLINES` dans `_worker.js`.
-- Périodes de recherche : `STEPS` dans `_worker.js`.
+- Actualisation : 60 s par recherche et 2 min pour les avions suivis (10 au maximum), fonctions `tick` et `poll` dans `app.js`.
+- Barre du bas d'Android : `theme_color` de `manifest.webmanifest` (une seule couleur possible, pas de version claire / sombre).
+- Périodes de recherche : `WINDOWS` et `PLAN` dans `_worker.js` (3 jours, jour par jour pour un callsign).
 
 Polices : Manrope et JetBrains Mono (licence SIL OFL 1.1).

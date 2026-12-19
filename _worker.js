@@ -6,9 +6,13 @@ const API = 'https://api.airframes.io/v1/messages/search';
 const LIMIT = 100;
 // Labels techniques ou chiffrés, jamais lisibles : écartés dès la requête.
 const SKIP = ['_d', 'Q0', 'SQ', 'SA', 'MA', ':;', 'AA', 'BA', 'A0', 'B0', 'A6', 'B6', 'B9'];
-const FRAMES = { 6: 'last-6-hours', 24: 'last-day', 72: 'last-3-days' };
-// Le callsign est bien plus lent à chercher que l'immatriculation : périodes plus courtes.
-const STEPS = { tail: [24, 72], callsign: [6, 24] };
+// Fenêtres de recherche, en heures avant maintenant : [début, fin]. 3 jours au total.
+// L'immatriculation se cherche d'un coup. Le callsign est bien plus lent (délai dépassé sur 3 jours) : jour par jour.
+const WINDOWS = {
+  tail: { recent: [24, 0], all: [72, 0] },
+  callsign: { recent: [6, 0], j0: [24, 0], j1: [48, 24], j2: [72, 48] },
+};
+const PLAN = { tail: ['all'], callsign: ['recent', 'j0', 'j1', 'j2'] };
 
 // Codes IATA / OACI : les messages utilisent surtout la forme IATA (FR06AE pour RYR6AE).
 const AIRLINES = 'FR RYR,RK RUK,RR RYS,W6 WZZ,W4 WMT,W9 WUK,H4 HYS,5F FIA,AF AFR,U2 EZY,EC EJU,DS EZS,V7 VOE,VY VLG,TO TVF,HV TRA,BA BAW,LH DLH,KL KLM,IB IBE,TP TAP,AZ ITY,LX SWR,OS AUA,SN BEL,SK SAS,EI EIN,AT RAM,TK THY,EK UAE,QR QTR,DL DAL,UA UAL,AA AAL,AC ACA,BT BTI,LO LOT,A3 AEE,PC PGT'
@@ -42,6 +46,8 @@ export function slim(m) {
     label: m.label || '',
     text: m.text || '',
     dir: m.linkDirection || '',
+    block: m.blockId || '',
+    no: m.messageNumber || '',
   };
 }
 
@@ -54,8 +60,10 @@ async function messages(request, env) {
   const p = new URL(request.url).searchParams;
   const who = parse(p.get('q'));
   if (!who) return json({ error: 'format' }, 400);
-  const step = p.get('step') === '1' ? 1 : 0;
-  const hours = STEPS[who.field][step];
+  const plan = PLAN[who.field], name = p.get('win') || plan[0];
+  const win = Object.hasOwn(WINDOWS[who.field], name) ? WINDOWS[who.field][name] : null;
+  if (!win) return json({ error: 'format' }, 400);
+  const iso = h => new Date(Date.now() - h * 3600000).toISOString();
   const before = /^\d{1,18}$/.test(p.get('before') || '') ? Number(p.get('before')) : undefined;
 
   let r;
@@ -65,7 +73,7 @@ async function messages(request, env) {
       headers: { 'content-type': 'application/json', accept: 'application/json', ...(env.AIRFRAMES_KEY ? { 'x-api-key': env.AIRFRAMES_KEY } : {}) },
       body: JSON.stringify({
         query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' }, { field: 'label', op: 'in', value: SKIP, negate: true }] },
-        timeframe: FRAMES[hours], limit: LIMIT, before_id: before,
+        since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,
       }),
       signal: AbortSignal.timeout(28000),
     });
@@ -78,9 +86,10 @@ async function messages(request, env) {
   const d = await r.json().catch(() => null);
   if (!Array.isArray(d?.messages)) return json({ error: 'indisponible' }, 502);
   return json({
+    field: who.field,
     messages: d.messages.map(slim),
     next: d.messages.length >= LIMIT ? d.next_before_id : null,
-    hours, wider: step === 0 ? STEPS[who.field][1] : null,
+    plan,
   });
 }
 
