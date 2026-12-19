@@ -180,9 +180,11 @@ function render() {
   if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; $('back').hidden = false; $('back').after(form); $('theme').hidden = true; }
   clear.hidden = false; recent.hidden = followed.hidden = true;
   const built = build(S.raw), every = built.rows, mine = own(every), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < every.length,
-    rows = S.only && mixed && mine.length ? mine : every,
+    only = S.only && mine.length > 0,
+    immat = every.filter(m => m.tail === S.plane),                // « Cette immat » : l'avion le plus récent du vol, et lui seul
+    rows = !mixed ? every : only ? mine : immat,
     planes = new Set(rows.map(m => m.tail)).size > 1;      // vol assuré par plusieurs avions sur la période
-  S.mixed = mixed && mine.length ? [mine.length, every.length] : null;
+  S.mixed = mixed && mine.length ? [mine.length, immat.length] : null;
   card(S.sum = summary(S.raw, built));
   star.hidden = !S.raw.length;
   star.setAttribute('aria-pressed', String(!!tracked(S)));
@@ -219,7 +221,7 @@ function render() {
       if (S.type && m.type !== S.type) continue;
       // Changement de vol : dire lequel est recherché et lequel ne l'est pas.
       const part = m.flight + '|' + m.tail;
-      if (S.ident && (rows === every && mixed || planes) && leg !== part) {
+      if (S.ident && (mixed && !only || planes) && leg !== part) {
         leg = part;
         items.push(el('li', m.mine ? 'leg mine' : 'leg', el('b', '', m.flight || 'Vol non précisé'), m.mine ? ' vol recherché' + (planes ? ', ' + m.tail : '') : m.flight ? ' autre vol, même avion' : ' même avion'));
       }
