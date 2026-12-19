@@ -78,15 +78,19 @@ async function load() {
 function progress() {
   if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
+// Le même callsign peut voler sur un autre avion d'un jour à l'autre : pour ces avions-là, seuls les messages du vol
+// recherché sont gardés. Les autres vols affichés sont ceux de l'avion le plus récent (s.plane).
 // Ajoute des messages reçus. s.hits : trouvés par callsign ; s.air : tous ceux des avions concernés.
 function add(s, messages, tail) {
-  const n = s.raw.length;
+  const old = s.raw;
   if (!s.ident) s.raw = merge(s.raw, messages);
   else {
     if (tail) s.air = merge(s.air, messages); else s.hits = merge(s.hits, messages);
-    s.raw = merge(ofFlight(s.air, s.hits, s.ident), s.hits.map(m => ({ ...m, mine: true })));
+    s.plane = s.hits.find(m => m.tail)?.tail || '';
+    s.raw = merge(ofFlight(s.air, s.hits, s.ident), s.hits.map(m => ({ ...m, mine: true }))).filter(m => m.mine || m.tail === s.plane);
   }
-  return s.raw.length - n;
+  const ids = new Set(old.map(m => m.id));
+  return s.raw.length !== old.length || s.raw.some(m => !ids.has(m.id));
 }
 // Derniers messages d'une immatriculation ou d'un callsign, avec la même règle de rattachement.
 async function latest(q) {
@@ -142,7 +146,7 @@ function bubble(m, main) {
     return el('li', 'event' + (S.fresh.has(m.key) ? ' fresh' : '') + (m.mine === false ? ' off' : ''), el('span', '', m.ev[0] + ' ', ...(m.ev[2] ? [m.ev[2] + ' '] : []), t));
   }
   const up = m.dir === 'uplink', li = el('li', (up ? 'msg up' : 'msg') + (m.mine === false ? ' off' : '') + (S.fresh.has(m.key) ? ' fresh' : '')), time = el('time', '', HOUR.format(m.t) + ' UTC');
-  const other = m.mine === false ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
+  const other = S.ident ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
   const lines = layout(m.text), table = lines.length > 1;
   const body = el('div', table ? 'body table' : 'body', ...lines.map(l => {
     const e = el('div', l.strong ? 'strong' : '', l.text);
@@ -164,7 +168,8 @@ const MINE = '@';      // filtre « vol recherché »
 function render() {
   if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; $('back').hidden = false; $('back').after(form); $('theme').hidden = true; }
   clear.hidden = false; recent.hidden = followed.hidden = true;
-  const built = build(S.raw), { rows } = built, mine = own(rows), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < rows.length;
+  const built = build(S.raw), { rows } = built, mine = own(rows), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < rows.length,
+    planes = new Set(rows.map(m => m.tail)).size > 1;      // vol assuré par plusieurs avions sur la période
   card(S.sum = summary(S.raw, built));
   star.hidden = !S.raw.length;
   star.setAttribute('aria-pressed', String(!!tracked(S)));
@@ -201,9 +206,10 @@ function render() {
       const d = DAY.format(m.t);
       if (d !== day) { day = d; items.push(el('li', 'day', d[0].toUpperCase() + d.slice(1))); }
       // Changement de vol : dire lequel est recherché et lequel ne l'est pas.
-      if (mixed && S.type !== MINE && leg !== m.flight) {
-        leg = m.flight;
-        items.push(el('li', m.mine ? 'leg mine' : 'leg', el('b', '', m.flight || 'Vol non précisé'), m.mine ? ' vol recherché' : m.flight ? ' autre vol, même avion' : ' même avion'));
+      const part = m.flight + '|' + m.tail;
+      if (S.ident && (mixed && S.type !== MINE || planes) && leg !== part) {
+        leg = part;
+        items.push(el('li', m.mine ? 'leg mine' : 'leg', el('b', '', m.flight || 'Vol non précisé'), m.mine ? ' vol recherché' + (planes ? ', ' + m.tail : '') : m.flight ? ' autre vol, même avion' : ' même avion'));
       }
       items.push(bubble(m, main));
     }
@@ -227,7 +233,7 @@ async function pollNow() {
   const id = run, s = S;
   s.last = Date.now();
   // Par callsign : l'avion connu est interrogé directement (rapide), le callsign seulement toutes les 10 min.
-  const tail = s.ident && Date.now() - s.scan < 600000 ? s.raw.find(m => m.tail)?.tail : '';
+  const tail = s.ident && Date.now() - s.scan < 600000 ? s.plane : '';
   if (!tail) s.scan = Date.now();
   let d;
   try { d = await call({ q: tail || s.q, win: 'recent' }); } catch (e) { s.last += (e.wait || 0) * 1000; return; }
