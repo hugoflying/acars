@@ -138,7 +138,7 @@ function build(raw) {
   const kept = [];
   for (const m of texts) {
     const host = kept.find(x => x.tail === m.tail && x.dir === m.dir && Math.abs(x.t - m.t) < 180000 && (x.flat === m.flat || m.flat.length >= 20 && x.flat.includes(m.flat)));
-    if (host) { host.t = Math.min(host.t, m.t); continue; }
+    if (host) { host.t = Math.min(host.t, m.t); if (m.mine && !host.mine) Object.assign(host, { mine: true, flight: m.flight }); continue; }
     kept.push(m);
   }
   const rows = kept.filter(m => readable(m.text)).map(m => {
@@ -149,7 +149,8 @@ function build(raw) {
 }
 
 // Résumé d'un vol : destination, ETA ou arrivée, dernier message. Sert à la carte et aux avions suivis.
-function summary(raw, { rows, etas }) {
+function summary(all, { rows: every, etas }) {
+  const raw = own(all), rows = own(every);
   if (!raw.length) return null;
   const m = mainOf(raw), same = raw.filter(r => r.flight === m.flight && r.tail === m.tail);
   const down = rows.find(r => r.ev && r.flight === m.flight && r.tail === m.tail && /Atterrissage|Arrivée/.test(r.ev[0]));
@@ -230,27 +231,31 @@ function progress() {
   if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
 const merge = (a, b) => { const ids = new Set(a.map(m => m.id)); return a.concat(b.filter(m => !ids.has(m.id))).sort((x, y) => Date.parse(y.at) - Date.parse(x.at)); };
-// Messages d'un avion qui appartiennent à un callsign. Ceux d'un autre callsign sont écartés. Ceux qui n'en portent
-// aucun sont gardés s'ils sont encadrés par ce callsign, ou à moins de 6 h du repère le plus proche si c'est le sien.
+// Rattache les messages d'un avion à leur vol ; mine : c'est le callsign recherché. Un message sans callsign prend celui
+// qui l'encadre, ou celui du repère le plus proche à moins de 6 h. Sinon son vol reste inconnu.
 function ofFlight(air, hits, ident) {
   const marks = new Map();
   for (const m of merge(air, hits)) if (m.flight) { if (!marks.has(m.tail)) marks.set(m.tail, []); marks.get(m.tail).push([Date.parse(m.at), m.flight]); }
-  return air.flatMap(m => {
-    if (m.flight) return m.flight === ident ? [m] : [];
-    const t = Date.parse(m.at), all = marks.get(m.tail) || [];                 // du plus récent au plus ancien
-    const next = all.findLast(k => k[0] >= t), prev = all.find(k => k[0] <= t);
-    const near = !prev ? next : !next ? prev : t - prev[0] <= next[0] - t ? prev : next;
-    const inside = prev?.[1] === ident && next?.[1] === ident && next[0] - prev[0] < 16 * 3600000;
-    return inside || near?.[1] === ident && Math.abs(near[0] - t) < 6 * 3600000 ? [{ ...m, flight: ident }] : [];
+  return air.map(m => {
+    let flight = m.flight;
+    if (!flight) {
+      const t = Date.parse(m.at), all = marks.get(m.tail) || [];               // du plus récent au plus ancien
+      const next = all.findLast(k => k[0] >= t), prev = all.find(k => k[0] <= t);
+      const near = !prev ? next : !next ? prev : t - prev[0] <= next[0] - t ? prev : next;
+      const inside = prev && next && prev[1] === next[1] && next[0] - prev[0] < 16 * 3600000;
+      if (inside || near && Math.abs(near[0] - t) < 6 * 3600000) flight = near[1];
+    }
+    return { ...m, flight, mine: flight === ident };
   });
 }
+const own = raw => raw.filter(m => m.mine !== false);
 // Ajoute des messages reçus. s.hits : trouvés par callsign ; s.air : tous ceux des avions concernés.
 function add(s, messages, tail) {
   const n = s.raw.length;
   if (!s.ident) s.raw = merge(s.raw, messages);
   else {
     if (tail) s.air = merge(s.air, messages); else s.hits = merge(s.hits, messages);
-    s.raw = merge(ofFlight(s.air, s.hits, s.ident), s.hits);
+    s.raw = merge(ofFlight(s.air, s.hits, s.ident), s.hits.map(m => ({ ...m, mine: true })));
   }
   return s.raw.length - n;
 }
@@ -259,7 +264,7 @@ async function latest(q) {
   const d = await call({ q, win: 'recent' });
   if (!d.as) return d.messages;
   const tail = d.messages.find(m => m.tail)?.tail;
-  return tail ? merge(ofFlight((await call({ q: tail, win: 'recent' })).messages, d.messages, d.as), d.messages) : d.messages;
+  return tail ? merge(own(ofFlight((await call({ q: tail, win: 'recent' })).messages, d.messages, d.as)), d.messages) : d.messages;
 }
 
 function search(q) {
@@ -305,10 +310,10 @@ function card(s) {
 function bubble(m, main) {
   if (m.ev) {
     const t = el('time', '', m.ev[1] + ' UTC');
-    return el('li', S.fresh.has(m.key) ? 'event fresh' : 'event', el('span', '', m.ev[0] + ' ', ...(m.ev[2] ? [m.ev[2] + ' '] : []), t));
+    return el('li', 'event' + (S.fresh.has(m.key) ? ' fresh' : '') + (m.mine === false ? ' off' : ''), el('span', '', m.ev[0] + ' ', ...(m.ev[2] ? [m.ev[2] + ' '] : []), t));
   }
-  const up = m.dir === 'uplink', li = el('li', (up ? 'msg up' : 'msg') + (S.fresh.has(m.key) ? ' fresh' : '')), time = el('time', '', HOUR.format(m.t) + ' UTC');
-  const other = m.flight !== main.flight || m.tail !== main.tail ? m.flight || (m.tail !== main.tail ? m.tail : '') : '';
+  const up = m.dir === 'uplink', li = el('li', (up ? 'msg up' : 'msg') + (m.mine === false ? ' off' : '') + (S.fresh.has(m.key) ? ' fresh' : '')), time = el('time', '', HOUR.format(m.t) + ' UTC');
+  const other = m.mine === false ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
   const lines = layout(m.text), table = lines.length > 1;
   const body = el('div', table ? 'body table' : 'body', ...lines.map(l => {
     const e = el('div', l.strong ? 'strong' : '', l.text);
@@ -326,21 +331,22 @@ function bubble(m, main) {
   return li;
 }
 
+const MINE = '@';      // filtre « vol recherché »
 function render() {
   if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; $('back').hidden = false; $('back').after(form); $('theme').hidden = true; }
   clear.hidden = false; recent.hidden = followed.hidden = true;
-  const built = build(S.raw), { rows } = built, main = S.raw.length ? mainOf(S.raw) : null;
+  const built = build(S.raw), { rows } = built, mine = own(rows), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < rows.length;
   card(S.sum = summary(S.raw, built));
   star.hidden = !S.raw.length;
   star.setAttribute('aria-pressed', String(!!tracked(S)));
 
   const counts = new Map();
   for (const m of rows) counts.set(m.type, (counts.get(m.type) || 0) + 1);
-  if (!counts.has(S.type)) S.type = '';
+  if (!counts.has(S.type) && !(S.type === MINE && mixed)) S.type = '';
   const keep = types.scrollLeft;
-  foot.hidden = counts.size < 2;
-  types.replaceChildren(...[['', rows.length], ...[...counts].sort((a, b) => (a[0] === 'Autres') - (b[0] === 'Autres') || b[1] - a[1])].map(([name, n]) => {
-    const b = el('button', '', name || 'Tous', el('span', '', String(n)));
+  foot.hidden = counts.size < 2 && !mixed;
+  types.replaceChildren(...[['', rows.length], ...(mixed ? [[MINE, mine.length]] : []), ...(counts.size < 2 ? [] : [...counts].sort((a, b) => (a[0] === 'Autres') - (b[0] === 'Autres') || b[1] - a[1]))].map(([name, n]) => {
+    const b = el('button', '', name === MINE ? S.ident : name || 'Tous', el('span', '', String(n)));
     b.type = 'button';
     b.setAttribute('aria-pressed', String(S.type === name));
     b.onclick = () => { S.type = name; render(); };
@@ -352,18 +358,24 @@ function render() {
   statusEl.textContent = S.error || (S.busy ? '' : rows.length ? holes.trim()
     : S.raw.length ? 'Aucun message écrit sur 3 jours. Seuls des messages codés ont été captés.' + holes
     : `Aucun message capté pour ${S.q} sur 3 jours.` + holes + (S.field === 'callsign' ? ' Essayer avec l’immatriculation : l’équipage ne saisit pas toujours ce callsign.' : ''));
+  if (!S.busy && !S.error && mixed && !mine.length) statusEl.textContent = `Aucun message écrit pour ${S.ident}. Ceux qui suivent concernent d’autres vols du même avion.${holes}`;
   progress();
   // Saisie du type FR1234 : lever le doute avec le numéro de vol du billet.
   if (S.as && !S.error) statusEl.textContent = `Cherché comme callsign ${S.as}. Le numéro de vol du billet n’est pas transmis par l’avion. ${statusEl.textContent}`.trim();
 
   if (S.busy && !rows.length) list.replaceChildren(el('li', 'ghost'), el('li', 'ghost'), el('li', 'ghost'));
   else {
-    let day = '';
+    let day = '', leg = null;
     const items = [];
     for (const m of rows) {
-      if (S.type && m.type !== S.type) continue;
+      if (S.type === MINE ? !m.mine : S.type && m.type !== S.type) continue;
       const d = DAY.format(m.t);
       if (d !== day) { day = d; items.push(el('li', 'day', d[0].toUpperCase() + d.slice(1))); }
+      // Changement de vol : dire lequel est recherché et lequel ne l'est pas.
+      if (mixed && S.type !== MINE && leg !== m.flight) {
+        leg = m.flight;
+        items.push(el('li', m.mine ? 'leg mine' : 'leg', el('b', '', m.flight || 'Vol non précisé'), m.mine ? ' vol recherché' : m.flight ? ' autre vol, même avion' : ' même avion'));
+      }
       items.push(bubble(m, main));
     }
     list.replaceChildren(...items);
