@@ -1,0 +1,91 @@
+// Cloudflare Pages : sert l'app et relaie la recherche vers Airframes.
+// Clé API (facultative pour l'instant) : variable secrète AIRFRAMES_KEY du projet Pages.
+// Elle reste sur le serveur et n'est jamais envoyée au téléphone.
+
+const API = 'https://api.airframes.io/v1/messages/search';
+const LIMIT = 100;
+// Labels techniques ou chiffrés, jamais lisibles : écartés dès la requête.
+const SKIP = ['_d', 'Q0', 'SQ', 'SA', 'MA', ':;', 'AA', 'BA', 'A0', 'B0', 'A6', 'B6', 'B9'];
+const FRAMES = { 6: 'last-6-hours', 24: 'last-day', 72: 'last-3-days' };
+// Le callsign est bien plus lent à chercher que l'immatriculation : périodes plus courtes.
+const STEPS = { tail: [24, 72], callsign: [6, 24] };
+
+// Codes IATA / OACI : les messages utilisent surtout la forme IATA (FR06AE pour RYR6AE).
+const AIRLINES = 'FR RYR,RK RUK,RR RYS,W6 WZZ,W4 WMT,W9 WUK,H4 HYS,5F FIA,AF AFR,U2 EZY,EC EJU,DS EZS,V7 VOE,VY VLG,TO TVF,HV TRA,BA BAW,LH DLH,KL KLM,IB IBE,TP TAP,AZ ITY,LX SWR,OS AUA,SN BEL,SK SAS,EI EIN,AT RAM,TK THY,EK UAE,QR QTR,DL DAL,UA UAL,AA AAL,AC ACA,BT BTI,LO LOT,A3 AEE,PC PGT'
+  .split(',').map(x => x.split(' '));
+
+export function parse(input) {
+  const raw = String(input || '').toUpperCase().replace(/\s+/g, '');
+  if (!/^[A-Z0-9-]{3,10}$/.test(raw)) return null;
+  const s = raw.replace(/-/g, '');
+  const cs = /^([A-Z]{3}|[A-Z]{2}|[A-Z]\d|\d[A-Z])0*(\d[A-Z0-9]{0,4})$/.exec(s);
+  const tailLike = raw.includes('-') || /^N[1-9]\d{0,4}[A-Z]{0,2}$/.test(s) || /^(JA\d{3,4}[A-Z]?|HL\d{4})$/.test(s);
+  if (cs && cs[2].length <= 4 && !tailLike) {
+    const pair = AIRLINES.find(p => p.includes(cs[1])) || [cs[1]];
+    const n = cs[2];
+    const nums = new Set([n, n.padStart(3, '0'), n.padStart(4, '0'), n.replace(/^\d+/, d => d.padStart(4, '0'))]);
+    return { field: 'callsign', values: pair.flatMap(c => [...nums].map(x => c + x)) };
+  }
+  if (s.length < 4) return null;
+  // Avec ou sans tiret, quelle que soit la saisie : F-HBAB, EI-ENF, N123AB.
+  return { field: 'tail', values: [...new Set([raw, s, s[0] + '-' + s.slice(1), s.slice(0, 2) + '-' + s.slice(2)])] };
+}
+
+export function slim(m) {
+  const f = m.flight || {}, a = m.airframe || {};
+  return {
+    id: m.id,
+    at: m.createdAt || m.timestamp,
+    tail: a.tail || m.tail || '',
+    flight: f.flight || m.flightNumber || '',
+    to: f.destinationAirport || m.destinationAirport || '',
+    label: m.label || '',
+    text: m.text || '',
+    dir: m.linkDirection || '',
+  };
+}
+
+const json = (body, status = 200, extra = {}) => new Response(JSON.stringify(body), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra },
+});
+
+async function messages(request, env) {
+  if (request.method !== 'GET') return json({ error: 'format' }, 405);
+  const p = new URL(request.url).searchParams;
+  const who = parse(p.get('q'));
+  if (!who) return json({ error: 'format' }, 400);
+  const step = p.get('step') === '1' ? 1 : 0;
+  const hours = STEPS[who.field][step];
+  const before = /^\d{1,18}$/.test(p.get('before') || '') ? Number(p.get('before')) : undefined;
+
+  let r;
+  try {
+    r = await fetch(API, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', ...(env.AIRFRAMES_KEY ? { 'x-api-key': env.AIRFRAMES_KEY } : {}) },
+      body: JSON.stringify({
+        query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' }, { field: 'label', op: 'in', value: SKIP, negate: true }] },
+        timeframe: FRAMES[hours], limit: LIMIT, before_id: before,
+      }),
+      signal: AbortSignal.timeout(28000),
+    });
+  } catch { return json({ error: 'indisponible' }, 502); }
+
+  if (r.status === 401 || r.status === 403) return json({ error: 'cle' }, 502);
+  if (r.status === 422) return json({ error: 'lent' }, 504);
+  if (r.status === 429) return json({ error: 'quota', wait: Number(r.headers.get('retry-after')) || undefined }, 429);
+  if (!r.ok) return json({ error: 'indisponible' }, 502);
+  const d = await r.json().catch(() => null);
+  if (!Array.isArray(d?.messages)) return json({ error: 'indisponible' }, 502);
+  return json({
+    messages: d.messages.map(slim),
+    next: d.messages.length >= LIMIT ? d.next_before_id : null,
+    hours, wider: step === 0 ? STEPS[who.field][1] : null,
+  });
+}
+
+export default {
+  fetch(request, env) {
+    return new URL(request.url).pathname === '/api/messages' ? messages(request, env) : env.ASSETS.fetch(request);
+  },
+};
