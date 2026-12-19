@@ -198,7 +198,7 @@ async function load() {
     }
     if (id !== run) return;
     if (!s.todo) { s.todo = d.plan.slice(1).map(w => [w]); s.total = d.plan.length; win = d.plan[0]; }
-    s.field = d.field; s.last = Date.now();
+    s.field = d.field; s.as = d.number ? d.as : ''; s.last = Date.now();
     if (d.next) s.todo.unshift([win, d.next]); else s.done++;
     if (add(s, d.messages)) {
       s.known = new Set(build(s.raw).rows.map(m => m.key));
@@ -319,6 +319,8 @@ function render() {
     : S.raw.length ? 'Aucun message écrit sur 3 jours. Seuls des messages codés ont été captés.' + holes
     : `Aucun message capté pour ${S.q} sur 3 jours.` + holes + (S.field === 'callsign' ? ' Essayer avec l’immatriculation : l’équipage ne saisit pas toujours ce callsign.' : ''));
   progress();
+  // Saisie du type FR1234 : lever le doute avec le numéro de vol du billet.
+  if (S.as && !S.error) statusEl.textContent = `Cherché comme callsign ${S.as}. Le numéro de vol du billet n’est pas transmis par l’avion. ${statusEl.textContent}`.trim();
 
   if (S.busy && !rows.length) list.replaceChildren(el('li', 'ghost'), el('li', 'ghost'), el('li', 'ghost'));
   else {

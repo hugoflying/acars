@@ -27,21 +27,20 @@ export function parse(input) {
     const pair = AIRLINES.find(p => p.includes(cs[1])) || [cs[1]];
     const n = cs[2];
     const nums = new Set([n, n.padStart(3, '0'), n.padStart(4, '0'), n.replace(/^\d+/, d => d.padStart(4, '0'))]);
-    return { field: 'callsign', values: [...new Set(pair.flatMap(c => [...nums].flatMap(x => [c + x, (c + x).padEnd(8)])))] };   // certains sont complétés par des espaces
+    return { field: 'callsign', as: ident(s), number: cs[1].length === 2 && /^\d+$/.test(n), values: [...new Set(pair.flatMap(c => [...nums].flatMap(x => [c + x, (c + x).padEnd(8)])))] };   // certains sont complétés par des espaces
   }
   if (s.length < 4) return null;
   // Avec ou sans tiret, quelle que soit la saisie : F-HBAB, EI-ENF, N123AB.
   return { field: 'tail', values: [...new Set([raw, s, s[0] + '-' + s.slice(1), s.slice(0, 2) + '-' + s.slice(2)])] };
 }
 
-// Les messages portent le callsign avec le code IATA (FR06AE), qu'Airframes présente comme un numéro de vol.
-// Avec des lettres après le chiffre, c'est forcément un callsign : le rendre sous sa vraie forme (RYR6AE).
-// Tout en chiffres (AF841), rien ne permet de trancher : seuls les zéros de tête sont retirés.
+// Les messages portent le callsign saisi à bord, avec le code IATA (FR06AE), qu'Airframes présente comme un numéro
+// de vol. Il est toujours remis sous sa forme de callsign (RYR6AE, AFR841). Le numéro commercial n'est pas transmis.
 export function ident(id) {
   const m = /^([A-Z]{3}|[A-Z]{2}|[A-Z]\d|\d[A-Z])0*(\d[A-Z0-9]*)$/.exec(String(id || '').toUpperCase().trim());
-  if (!m) return id || '';
+  if (!m) return String(id || '').trim();
   const pair = AIRLINES.find(p => p[0] === m[1]);
-  return (pair && /[A-Z]/.test(m[2]) ? pair[1] : m[1]) + m[2];
+  return (pair ? pair[1] : m[1]) + m[2];
 }
 
 export function slim(m) {
@@ -50,7 +49,8 @@ export function slim(m) {
     id: m.id,
     at: m.createdAt || m.timestamp,
     tail: a.tail || m.tail || '',
-    flight: ident(f.flight || m.flightNumber),
+    // L'identifiant écrit dans le message prime : le vol rattaché par Airframes peut être celui d'un autre tronçon.
+    flight: ident(m.flightNumber || f.flight),
     to: f.destinationAirport || m.destinationAirport || '',
     label: m.label || '',
     text: m.text || '',
@@ -96,7 +96,9 @@ async function messages(request, env) {
   if (!Array.isArray(d?.messages)) return json({ error: 'indisponible' }, 502);
   return json({
     field: who.field,
-    messages: d.messages.map(slim),
+    as: who.as, number: who.number,
+    // Par callsign, ne garder que les messages qui portent exactement ce callsign.
+    messages: d.messages.map(slim).filter(m => !who.as || m.flight === who.as),
     next: d.messages.length >= LIMIT ? d.next_before_id : null,
     plan,
   });
