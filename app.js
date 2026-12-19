@@ -281,7 +281,45 @@ $('theme').addEventListener('click', () => {
 tint();
 
 window.ACARS_TEST = { layout, build, readable, clean, event, etaOf };
-const first = window.ACARS_FIRST || new URLSearchParams(location.search).get('q');
+/* ---------- Mise à jour automatique ----------
+   À l'ouverture, au retour dans l'app et toutes les 10 min : si le site a changé, l'app se recharge
+   et reprend la recherche en cours. Jamais pendant une saisie ou un chargement. */
+const FILES = ['/app.js', '/styles.css'], RESUME = 'acars-resume', LAST = 'acars-reload';
+let checked = 0, stale = false;
+function reload() {
+  stale = true;
+  if (document.activeElement === input || S?.busy) return;               // repris à la prochaine vérification
+  try {
+    if (Date.now() - (Number(sessionStorage.getItem(LAST)) || 0) < 60000) return;   // pas de boucle
+    sessionStorage.setItem(LAST, Date.now());
+    if (S) sessionStorage.setItem(RESUME, S.q);
+  } catch { return; }
+  location.reload();
+}
+async function check() {
+  if (document.hidden || navigator.onLine === false) return;
+  if (stale) return reload();
+  if (Date.now() - checked < 60000) return;
+  checked = Date.now();
+  try {
+    for (const f of FILES) {
+      const mine = await caches.match(f), r = await fetch(f + '?check', { cache: 'no-store' });
+      if (mine && r.ok && await mine.text() !== await r.text()) return reload();
+    }
+  } catch {}
+}
+let resume = null;
+try { resume = sessionStorage.getItem(RESUME); sessionStorage.removeItem(RESUME); } catch {}
+
+const first = window.ACARS_FIRST || resume || new URLSearchParams(location.search).get('q');
 if (first) search(first); else home();
-if ('serviceWorker' in navigator && !window.ACARS_API) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator && !window.ACARS_API) {
+  const had = navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) reload(); });
+  document.addEventListener('visibilitychange', check);
+  addEventListener('pageshow', check);
+  input.addEventListener('blur', () => { if (stale) setTimeout(check, 500); });
+  setInterval(check, 600000);
+}
 }
