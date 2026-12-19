@@ -159,10 +159,10 @@ function card(eta) {
 
 function bubble(m, main) {
   if (m.ev) {
-    const t = el('time', '', m.ev[1]);
+    const t = el('time', '', m.ev[1] + ' UTC');
     return el('li', 'event', el('span', '', m.ev[0] + ' ', t));
   }
-  const up = m.dir === 'uplink', li = el('li', up ? 'msg up' : 'msg'), time = el('time', '', HOUR.format(m.t));
+  const up = m.dir === 'uplink', li = el('li', up ? 'msg up' : 'msg'), time = el('time', '', HOUR.format(m.t) + ' UTC');
   const other = m.flight !== main.flight || m.tail !== main.tail ? m.flight || m.tail : '';
   const lines = m.text.split('\n');
   // Tableaux (chargement, météo…) en chasse fixe, phrases en texte courant.
@@ -209,7 +209,7 @@ function render() {
     for (const m of rows) {
       if (S.type && m.type !== S.type) continue;
       const d = DAY.format(m.t);
-      if (d !== day) { day = d; items.push(el('li', 'day', d[0].toUpperCase() + d.slice(1) + ', UTC')); }
+      if (d !== day) { day = d; items.push(el('li', 'day', d[0].toUpperCase() + d.slice(1))); }
       items.push(bubble(m, S.raw[0]));
     }
     list.replaceChildren(...items);
