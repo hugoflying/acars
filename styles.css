@@ -24,6 +24,8 @@ header{position:fixed;top:0;left:0;right:0;z-index:30;display:flex;align-items:c
 header :focus-visible{outline-color:var(--sky)}
 .name{font-weight:800;font-size:1.05rem;letter-spacing:-.01em}
 #theme{flex:none;display:grid;place-items:center;width:44px;height:44px;margin-right:-10px}
+#back{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 -6px 0 -14px}
+#back svg{width:26px;height:26px;stroke-width:2.4}
 .moon{display:none}
 :root[data-theme=dark] .moon{display:block}:root[data-theme=dark] .sun{display:none}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .moon{display:block}:root:not([data-theme=light]) .sun{display:none}}

@@ -179,7 +179,7 @@ function bubble(m, main) {
 }
 
 function render() {
-  if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; bar.prepend(form); }
+  if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; $('back').hidden = false; $('back').after(form); }
   clear.hidden = false; recent.hidden = true;
   const { rows, eta } = build(S.raw);
   card(eta);
@@ -230,7 +230,8 @@ const saved = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; 
 function remember(q) { try { localStorage.setItem(KEY, JSON.stringify([q, ...saved().filter(x => x !== q)].slice(0, 5))); } catch {} }
 function home() {
   run++; S = null;
-  hero.hidden = false; bar.querySelector('.name').hidden = false; hero.append(form);
+  hero.hidden = false; bar.querySelector('.name').hidden = false; $('back').hidden = true; hero.append(form);
+  input.value = '';
   clear.hidden = flight.hidden = foot.hidden = more.hidden = true;
   statusEl.textContent = ''; list.replaceChildren();
   setUrl('');
@@ -240,7 +241,8 @@ function home() {
 }
 form.addEventListener('submit', e => { e.preventDefault(); search(input.value); });
 input.addEventListener('focus', () => input.select());
-clear.addEventListener('click', () => { input.value = ''; home(); input.focus(); });
+clear.addEventListener('click', () => { input.value = ''; input.focus(); });
+$('back').addEventListener('click', () => { input.blur(); home(); scrollTo(0, 0); });
 
 /* ---------- Thème : celui du téléphone par défaut, le bouton l'inverse ---------- */
 const system = matchMedia('(prefers-color-scheme:dark)');
