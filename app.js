@@ -14,12 +14,14 @@ const setUrl = q => { if (window.ACARS_API || navigator.standalone === true) ret
 function clean(text) {
   let t = text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
   if (/^\/[A-Z0-9]{7}\.TI2\//.test(t)) t = t.replace(/^\/[A-Z0-9]{7}\.TI2\//, '').replace(/[0-9A-F]{4}$/, '');
+  t = t.replace(/^QU[A-Z0-9]+~1\S*\s+/, '');               // adresse réseau en première ligne
   return t.replace(/^(- )?#(M\d|T\d)B?/, '').trim();
 }
 
 // Vrai si le message contient du texte écrit : des mots, pas seulement des chiffres ou des codes.
 function readable(t) {
   const up = t.toUpperCase();
+  if (/\bWEATHER REPORT\b/.test(up)) return false;                      // bulletins météo : non voulus
   if (/\b(METAR|SPECI|TAF|SIGMET|NOTAM|ATIS)\b/.test(up) && /\s/.test(up)) return true;
   if (/^[A-Z]{6,14}[.!?]?$/.test(up)) return true;                      // un seul mot : THANKS
   if (!/\s/.test(t)) return false;
@@ -73,8 +75,13 @@ function build(raw) {
     const key = ev ? [m.tail, m.flight, ...ev].join('|') : [m.tail, text.replace(/\s+/g, ' ')].join('|');
     const twin = (seen.get(key) || []).find(x => Math.abs(x.t - t) < 180000);
     if (twin) { twin.t = Math.min(twin.t, t); continue; }
+    // Même message reçu coupé par une station : garder la version la plus longue.
+    const flat = text.replace(/\s+/g, ' ');
+    const part = !ev && flat.length >= 20 && rows.find(x => !x.ev && x.tail === m.tail && x.dir === m.dir && Math.abs(x.t - t) < 180000 && (x.flat.startsWith(flat) || flat.startsWith(x.flat)));
+    if (part && part.flat.length >= flat.length) { part.t = Math.min(part.t, t); continue; }
+    if (part) rows.splice(rows.indexOf(part), 1);
     const up = text.toUpperCase();
-    const row = { ...m, t, text, ev, type: ev ? 'Mouvements' : (TYPES.find(([, f]) => f(label, up)) || ['Autres'])[0] };
+    const row = { ...m, t, text, flat, ev, type: ev ? 'Mouvements' : (TYPES.find(([, f]) => f(label, up)) || ['Autres'])[0] };
     seen.set(key, [...(seen.get(key) || []), row]);
     rows.push(row);
   }
@@ -167,7 +174,7 @@ function bubble(m, main) {
   const lines = m.text.split('\n');
   // Tableaux (chargement, météo…) en chasse fixe, phrases en texte courant.
   const body = el('div', lines.length > 3 || m.type === 'Chargement' ? 'table' : '', m.text);
-  li.append(el('p', '', el('b', '', up ? 'Sol' : 'Avion'), time, ...(m.type === 'Autres' ? [] : [m.type]), ...(other ? [other] : [])), body);
+  li.append(el('p', '', el('b', '', up ? 'Sol' : 'Avion'), time, ...(m.type === 'Autres' ? [] : [el('span', '', m.type)]), ...(other ? [el('span', '', other)] : [])), body);
   if (lines.length > 10 || m.text.length > 420) {
     const b = el('button', 'open', 'Tout afficher');
     b.type = 'button';
@@ -257,7 +264,7 @@ $('theme').addEventListener('click', () => {
 });
 tint();
 
-window.ACARS_TEST = { readable, clean, event, etaOf };
+window.ACARS_TEST = { build, readable, clean, event, etaOf };
 const first = window.ACARS_FIRST || new URLSearchParams(location.search).get('q');
 if (first) search(first); else home();
 if ('serviceWorker' in navigator && !window.ACARS_API) navigator.serviceWorker.register('/sw.js').catch(() => {});
