@@ -139,11 +139,11 @@ function card(s) {
   if (a) facts.append(el('div', '', el('dt', '', HOUR.format(a[0]) + ' UTC'), el('dd', '', PARIS.format(a[0]), el('small', '', ' Paris'))));
   flight.replaceChildren(el('div', 'who', el('p', 'big', s.flight || s.tail || S.q), ...(s.flight ? [el('p', 'tail', s.tail)] : [])), facts, ...(a ? [el('p', a[2] ? 'age old' : 'age', a[1])] : []), ...(S.mixed ? [scope()] : []));
 }
-// « Ce vol / Tout l'avion » : seulement si l'avion a aussi des messages hors du vol recherché.
+// « VOL / IMMAT » : seulement si l'avion a aussi des messages hors du vol recherché.
 function scope() {
   const box = el('div', 'scope');
   box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Messages affichés');
-  for (const [only, name, n] of [[true, 'Ce vol', S.mixed[0]], [false, 'Tout l’avion', S.mixed[1]]]) {
+  for (const [only, name, n] of [[true, 'VOL', S.mixed[0]], [false, 'IMMAT', S.mixed[1]]]) {
     const b = el('button', '', name, el('span', '', String(n)));
     b.type = 'button'; b.setAttribute('aria-pressed', String(S.only === only));
     b.onclick = () => { if (S.only !== only) { S.only = only; render(); } };
