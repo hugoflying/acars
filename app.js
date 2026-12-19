@@ -177,40 +177,50 @@ const ERRORS = {
 };
 let S = null, run = 0;   // S : recherche affichée ; run : ignore les réponses d'une recherche remplacée
 
-// Charge les 3 derniers jours, page par page. L'affichage se remplit au fur et à mesure.
-// s.todo : fenêtres restantes ; s.before : suite de la fenêtre en cours.
-const PAGES = 15;      // par chargement, pour ménager le quota
+// Charge les 3 derniers jours par tranches, jusqu'à 3 à la fois. L'affichage se remplit au fur et à mesure.
+// s.todo : tranches restantes, [nom, suite éventuelle, déjà réessayée].
+const PAGES = 30;      // requêtes par chargement, pour ménager le quota
 async function load() {
   const id = run, s = S;
+  let left = PAGES, failed = null;
   s.busy = true; s.error = '';
   render();
-  try {
-    for (let page = 0; page < PAGES && (!s.todo || s.todo.length); page++) {
-      const win = s.todo ? { win: s.todo[0] } : {};
-      let d;
-      try { d = await call({ q: s.q, ...win, ...(s.before ? { before: s.before } : {}) }); }
-      catch (e) {
-        if (id !== run) return;
-        if (e.message !== 'lent' || !s.todo || s.todo.length < 2) throw e;
-        s.todo.shift(); s.before = null; s.holes = true; continue;                 // journée trop lente : passer à la suivante
-      }
+  const step = async ([win, before, again]) => {
+    let d;
+    left--;
+    try { d = await call({ q: s.q, ...(win ? { win } : {}), ...(before ? { before } : {}) }); }
+    catch (e) {
       if (id !== run) return;
-      s.todo ||= [...d.plan]; s.field = d.field; s.last = Date.now();
-      add(s, d.messages);
-      s.before = d.next;
-      if (!s.before) s.todo.shift();
+      if (win && e.message === 'lent') { if (again) s.holes++; else s.todo.push([win, before, true]); return; }   // réessayer une fois, à la fin
+      if (win) s.todo.unshift([win, before, again]);
+      failed = e;
+      return;
+    }
+    if (id !== run) return;
+    if (!s.todo) { s.todo = d.plan.slice(1).map(w => [w]); s.total = d.plan.length; win = d.plan[0]; }
+    s.field = d.field; s.last = Date.now();
+    if (d.next) s.todo.unshift([win, d.next]); else s.done++;
+    if (add(s, d.messages)) {
       s.known = new Set(build(s.raw).rows.map(m => m.key));
-      if (s.raw.length) remember(s.q);
+      remember(s.q);
       render();
       seen();
-    }
-  } catch (e) {
-    if (id !== run) return;
+    } else progress();
+  };
+  if (!s.todo) await step([]);
+  const lane = async () => { while (id === run && !failed && s.todo?.length && left > 0) await step(s.todo.shift()); };
+  await Promise.all([lane(), lane(), lane()]);
+  if (id !== run) return;
+  if (failed) {
+    const e = failed;
     s.bad = e.message === 'format';
     s.error = navigator.onLine === false ? 'Hors ligne. La recherche demande une connexion.' : (ERRORS[e.message] || ERRORS.indisponible) + (e.wait ? ` Réessayer dans ${e.wait} s.` : '');
   }
   s.busy = false;
   render();
+}
+function progress() {
+  if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
 function add(s, messages) {
   const ids = new Set(s.raw.map(m => m.id)), news = messages.filter(m => !ids.has(m.id));
@@ -222,7 +232,7 @@ function search(q) {
   q = q.toUpperCase().replace(/\s+/g, '');
   if (!q) return;
   run++;
-  S = { q, todo: null, raw: [], before: null, type: '', error: '', open: new Set(), fresh: new Set(), known: new Set(), last: Date.now() };
+  S = { q, todo: null, done: 0, total: 0, holes: 0, raw: [], before: null, type: '', error: '', open: new Set(), fresh: new Set(), known: new Set(), last: Date.now() };
   pill.hidden = true;
   input.value = q;
   input.blur();
@@ -304,9 +314,11 @@ function render() {
   }));
   types.scrollLeft = keep;
 
-  statusEl.textContent = S.error || (S.busy || rows.length ? (S.holes ? 'Une journée n’a pas pu être chargée : Airframes répond trop lentement.' : '')
-    : S.raw.length ? 'Aucun message écrit sur 3 jours. Seuls des messages codés ont été captés.'
-    : `Aucun message capté pour ${S.q} sur 3 jours.`);
+  const holes = S.holes ? ` ${S.holes * 6} h n’ont pas pu être vérifiées, Airframes répond trop lentement.` : '';
+  statusEl.textContent = S.error || (S.busy ? '' : rows.length ? holes.trim()
+    : S.raw.length ? 'Aucun message écrit sur 3 jours. Seuls des messages codés ont été captés.' + holes
+    : `Aucun message capté pour ${S.q} sur 3 jours.` + holes + (S.field === 'callsign' ? ' Essayer avec l’immatriculation : l’équipage ne saisit pas toujours ce callsign.' : ''));
+  progress();
 
   if (S.busy && !rows.length) list.replaceChildren(el('li', 'ghost'), el('li', 'ghost'), el('li', 'ghost'));
   else {

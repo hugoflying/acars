@@ -7,12 +7,11 @@ const LIMIT = 100;
 // Labels techniques ou chiffrés, jamais lisibles : écartés dès la requête.
 const SKIP = ['_d', 'Q0', 'SQ', 'SA', 'MA', ':;', 'AA', 'BA', 'A0', 'B0', 'A6', 'B6', 'B9'];
 // Fenêtres de recherche, en heures avant maintenant : [début, fin]. 3 jours au total.
-// L'immatriculation se cherche d'un coup. Le callsign est bien plus lent (délai dépassé sur 3 jours) : jour par jour.
-const WINDOWS = {
-  tail: { recent: [24, 0], all: [72, 0] },
-  callsign: { recent: [6, 0], j0: [24, 0], j1: [48, 24], j2: [72, 48] },
-};
-const PLAN = { tail: ['all'], callsign: ['recent', 'j0', 'j1', 'j2'] };
+// L'immatriculation se cherche d'un coup. Le callsign n'est pas indexé chez Airframes : une journée entière peut
+// dépasser leur délai de 20 s, alors qu'une tranche de 6 h répond en 2 à 3 s. L'app en demande plusieurs à la fois.
+const SLICES = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['t' + i, [(i + 1) * 6, i * 6]]));
+const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES } };
+const PLAN = { tail: ['all'], callsign: Object.keys(SLICES) };
 
 // Codes IATA / OACI : les messages utilisent surtout la forme IATA (FR06AE pour RYR6AE).
 const AIRLINES = 'FR RYR,RK RUK,RR RYS,W6 WZZ,W4 WMT,W9 WUK,H4 HYS,5F FIA,AF AFR,U2 EZY,EC EJU,DS EZS,V7 VOE,VY VLG,TO TVF,HV TRA,BA BAW,LH DLH,KL KLM,IB IBE,TP TAP,AZ ITY,LX SWR,OS AUA,SN BEL,SK SAS,EI EIN,AT RAM,TK THY,EK UAE,QR QTR,DL DAL,UA UAL,AA AAL,AC ACA,BT BTI,LO LOT,A3 AEE,PC PGT'
@@ -28,7 +27,7 @@ export function parse(input) {
     const pair = AIRLINES.find(p => p.includes(cs[1])) || [cs[1]];
     const n = cs[2];
     const nums = new Set([n, n.padStart(3, '0'), n.padStart(4, '0'), n.replace(/^\d+/, d => d.padStart(4, '0'))]);
-    return { field: 'callsign', values: pair.flatMap(c => [...nums].map(x => c + x)) };
+    return { field: 'callsign', values: [...new Set(pair.flatMap(c => [...nums].flatMap(x => [c + x, (c + x).padEnd(8)])))] };   // certains sont complétés par des espaces
   }
   if (s.length < 4) return null;
   // Avec ou sans tiret, quelle que soit la saisie : F-HBAB, EI-ENF, N123AB.
