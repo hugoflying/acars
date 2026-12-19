@@ -23,9 +23,11 @@ function readable(t) {
   if (/\b(METAR|SPECI|TAF|SIGMET|NOTAM|ATIS)\b/.test(up) && /\s/.test(up)) return true;
   if (/^[A-Z]{6,14}[.!?]?$/.test(up)) return true;                      // un seul mot : THANKS
   if (!/\s/.test(t)) return false;
-  const digits = (t.match(/\d/g) || []).length, all = t.replace(/\s/g, '').length;
-  if (digits / all > .6) return false;
-  const words = up.split(/[\s,.;:/()*+=-]+/).filter(w => /^[A-Z']{3,14}$/.test(w) && /[AEIOUY]/.test(w));
+  if (/LOAD ?SHEET|FINAL WEIGHTS|\bZFW\b|\b(PSGRS|PAX)\b[\s\S]*\bCREW\b/.test(up)) return true;
+  // Un mot est entouré d'espaces ou de virgules : « VENER » dans « 30.0/VENER /MOP-07 » n'en est pas un.
+  const words = up.split(/[\s,]+/).map(w => w.replace(/^[^A-Z0-9]+|[.:;!?)]+$/g, '')).filter(w => /^[A-Z']{3,14}$/.test(w) && /[AEIOUY]/.test(w) && !/^(ETA|ETD|FOB|ALT|UTC|DEP|DES|POS|GS|CAS|SAT|TAS|LAT|LON)$/.test(w));
+  // Les mots doivent peser assez lourd : écarte les reports de position, presque tout en chiffres.
+  if (words.join('').length / t.replace(/\s/g, '').length < .25) return false;
   return words.length >= 3 || words.filter(w => w.length >= 4).length >= 2;
 }
 
