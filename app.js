@@ -178,29 +178,36 @@ const ERRORS = {
 let S = null, run = 0;   // S : recherche affichée ; run : ignore les réponses d'une recherche remplacée
 
 // Charge les 3 derniers jours par tranches, jusqu'à 3 à la fois. L'affichage se remplit au fur et à mesure.
-// s.todo : tranches restantes, [nom, suite éventuelle, déjà réessayée].
+// Par callsign, deux temps : les tranches trouvent l'avion, puis tous ses messages sont chargés par immatriculation,
+// car beaucoup de messages du sol n'ont aucun callsign chez Airframes.
+// s.todo : étapes restantes, [nom, suite éventuelle, déjà réessayée, immatriculation].
 const PAGES = 30;      // requêtes par chargement, pour ménager le quota
 async function load() {
   const id = run, s = S;
   let left = PAGES, failed = null;
   s.busy = true; s.error = '';
   render();
-  const step = async ([win, before, again]) => {
+  const step = async ([win, before, again, tail]) => {
     let d;
     left--;
-    try { d = await call({ q: s.q, ...(win ? { win } : {}), ...(before ? { before } : {}) }); }
+    try { d = await call({ q: tail || s.q, ...(win ? { win } : {}), ...(before ? { before } : {}) }); }
     catch (e) {
       if (id !== run) return;
-      if (win && e.message === 'lent') { if (again) s.holes++; else s.todo.push([win, before, true]); return; }   // réessayer une fois, à la fin
-      if (win) s.todo.unshift([win, before, again]);
+      if (win && e.message === 'lent') { if (again) s.holes += tail ? 0 : 1; else s.todo.push([win, before, true, tail]); return; }   // réessayer une fois, à la fin
+      if (win) s.todo.unshift([win, before, again, tail]);
       failed = e;
       return;
     }
     if (id !== run) return;
     if (!s.todo) { s.todo = d.plan.slice(1).map(w => [w]); s.total = d.plan.length; win = d.plan[0]; }
-    s.field = d.field; s.as = d.number ? d.as : ''; s.last = Date.now();
-    if (d.next) s.todo.unshift([win, d.next]); else s.done++;
-    if (add(s, d.messages)) {
+    s.last = Date.now();
+    if (!tail) { s.field = d.field; s.ident = d.as || ''; s.as = d.number ? d.as : ''; }
+    if (d.next) s.todo.unshift([win, d.next, false, tail]); else if (!tail) s.done++;
+    const more = add(s, d.messages, tail);
+    if (!tail && s.ident) for (const t of new Set(d.messages.map(m => m.tail).filter(Boolean))) {
+      if (!s.tails.includes(t)) { s.tails.push(t); s.todo.unshift(['all', null, false, t]); }
+    }
+    if (more) {
       s.known = new Set(build(s.raw).rows.map(m => m.key));
       remember(s.q);
       render();
@@ -222,17 +229,44 @@ async function load() {
 function progress() {
   if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
-function add(s, messages) {
-  const ids = new Set(s.raw.map(m => m.id)), news = messages.filter(m => !ids.has(m.id));
-  s.raw = s.raw.concat(news).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return news.length;
+const merge = (a, b) => { const ids = new Set(a.map(m => m.id)); return a.concat(b.filter(m => !ids.has(m.id))).sort((x, y) => Date.parse(y.at) - Date.parse(x.at)); };
+// Messages d'un avion qui appartiennent à un callsign. Ceux d'un autre callsign sont écartés. Ceux qui n'en portent
+// aucun sont gardés s'ils sont encadrés par ce callsign, ou à moins de 6 h du repère le plus proche si c'est le sien.
+function ofFlight(air, hits, ident) {
+  const marks = new Map();
+  for (const m of merge(air, hits)) if (m.flight) { if (!marks.has(m.tail)) marks.set(m.tail, []); marks.get(m.tail).push([Date.parse(m.at), m.flight]); }
+  return air.flatMap(m => {
+    if (m.flight) return m.flight === ident ? [m] : [];
+    const t = Date.parse(m.at), all = marks.get(m.tail) || [];                 // du plus récent au plus ancien
+    const next = all.findLast(k => k[0] >= t), prev = all.find(k => k[0] <= t);
+    const near = !prev ? next : !next ? prev : t - prev[0] <= next[0] - t ? prev : next;
+    const inside = prev?.[1] === ident && next?.[1] === ident && next[0] - prev[0] < 16 * 3600000;
+    return inside || near?.[1] === ident && Math.abs(near[0] - t) < 6 * 3600000 ? [{ ...m, flight: ident }] : [];
+  });
+}
+// Ajoute des messages reçus. s.hits : trouvés par callsign ; s.air : tous ceux des avions concernés.
+function add(s, messages, tail) {
+  const n = s.raw.length;
+  if (!s.ident) s.raw = merge(s.raw, messages);
+  else {
+    if (tail) s.air = merge(s.air, messages); else s.hits = merge(s.hits, messages);
+    s.raw = merge(ofFlight(s.air, s.hits, s.ident), s.hits);
+  }
+  return s.raw.length - n;
+}
+// Derniers messages d'une immatriculation ou d'un callsign, avec la même règle de rattachement.
+async function latest(q) {
+  const d = await call({ q, win: 'recent' });
+  if (!d.as) return d.messages;
+  const tail = d.messages.find(m => m.tail)?.tail;
+  return tail ? merge(ofFlight((await call({ q: tail, win: 'recent' })).messages, d.messages, d.as), d.messages) : d.messages;
 }
 
 function search(q) {
   q = q.toUpperCase().replace(/\s+/g, '');
   if (!q) return;
   run++;
-  S = { q, todo: null, done: 0, total: 0, holes: 0, raw: [], before: null, type: '', error: '', open: new Set(), fresh: new Set(), known: new Set(), last: Date.now() };
+  S = { q, ident: '', tails: [], air: [], hits: [], scan: Date.now(), todo: null, done: 0, total: 0, holes: 0, raw: [], before: null, type: '', error: '', open: new Set(), fresh: new Set(), known: new Set(), last: Date.now() };
   pill.hidden = true;
   input.value = q;
   input.blur();
@@ -347,10 +381,16 @@ function render() {
 async function poll() {
   const id = run, s = S;
   s.last = Date.now();
+  // Par callsign : l'avion connu est interrogé directement (rapide), le callsign seulement toutes les 10 min.
+  const tail = s.ident && Date.now() - s.scan < 600000 ? s.raw.find(m => m.tail)?.tail : '';
+  if (!tail) s.scan = Date.now();
   let d;
-  try { d = await call({ q: s.q, win: 'recent' }); } catch (e) { s.last += (e.wait || 0) * 1000; return; }
+  try { d = await call({ q: tail || s.q, win: 'recent' }); } catch (e) { s.last += (e.wait || 0) * 1000; return; }
   if (id !== run || s.busy) return;
-  if (!add(s, d.messages)) return card(S.sum);
+  const more = add(s, d.messages, tail);
+  if (s.ident && !tail) for (const t of new Set(d.messages.map(m => m.tail).filter(Boolean))) if (!s.tails.includes(t)) { s.tails.push(t); s.todo.push(['all', null, false, t]); }
+  if (s.todo?.length && !s.error) return load();
+  if (!more) return card(S.sum);
   const fresh = build(s.raw).rows.filter(m => !s.known.has(m.key));
   if (fresh.length) { s.fresh = new Set(fresh.map(m => m.key)); fresh.forEach(m => s.known.add(m.key)); }
   else if (!s.error) { card(S.sum = summary(s.raw, build(s.raw))); return; }      // rien à ajouter à la liste
@@ -419,7 +459,7 @@ async function refreshFollowed() {
   followAt = Date.now();
   for (const { q } of tracks()) {
     let sum;
-    try { const d = await call({ q, win: 'recent' }); sum = summary(d.messages, build(d.messages)); } catch (e) { if (e.message === 'quota') return; continue; }
+    try { const raw = await latest(q); sum = summary(raw, build(raw)); } catch (e) { if (e.message === 'quota') return; continue; }
     const l = tracks(), f = l.find(x => x.q === q);
     if (f) { f.sum = sum || f.sum; f.done = true; keep(l); }
     if (id !== run) return;
@@ -464,7 +504,7 @@ $('theme').addEventListener('click', () => {
 });
 tint();
 
-window.ACARS_TEST = { join, summary, arrival, moment, layout, build, readable, clean, event, etaOf };
+window.ACARS_TEST = { ofFlight, join, summary, arrival, moment, layout, build, readable, clean, event, etaOf };
 /* ---------- Mise à jour automatique ----------
    À l'ouverture, au retour dans l'app et toutes les 10 min : si le site a changé, l'app se recharge
    et reprend la recherche en cours. Jamais pendant une saisie ou un chargement. */

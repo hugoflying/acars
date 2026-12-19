@@ -81,7 +81,9 @@ async function messages(request, env) {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', ...(env.AIRFRAMES_KEY ? { 'x-api-key': env.AIRFRAMES_KEY } : {}) },
       body: JSON.stringify({
-        query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' }, { field: 'label', op: 'in', value: SKIP, negate: true }] },
+        query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
+          // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
+          ...(who.field === 'tail' ? [{ field: 'label', op: 'in', value: SKIP, negate: true }] : [])] },
         since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,
       }),
       signal: AbortSignal.timeout(28000),
@@ -99,7 +101,7 @@ async function messages(request, env) {
     as: who.as, number: who.number,
     // Par callsign, ne garder que les messages qui portent exactement ce callsign.
     messages: d.messages.map(slim).filter(m => !who.as || m.flight === who.as),
-    next: d.messages.length >= LIMIT ? d.next_before_id : null,
+    next: who.field === 'tail' && d.messages.length >= LIMIT ? d.next_before_id : null,
     plan,
   });
 }
