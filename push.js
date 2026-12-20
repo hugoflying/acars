@@ -96,16 +96,18 @@ const line = m => m.ev ? `${m.ev[0]} ${m.ev[2] ? m.ev[2] + ' ' : ''}${m.ev[1]} U
 
 // Messages lisibles récents d'un suivi, avec les mêmes règles que l'app.
 async function rows(env, w, { parse, query }) {
+  // L'accès avec clé est limité à 500 requêtes par jour : s'il a fallu s'en servir, espacer les passages.
+  const recent = async q => { const d = await query(env, q, 'recent', undefined, { spare: true }); w.keyed ||= d.keyed; return d.messages; };
   const A = globalThis.ACARS, who = parse(w.q), now = Date.now();
-  if (who.field === 'tail') return A.build((await query(env, who, 'recent')).messages).rows;
+  if (who.field === 'tail') return A.build(await recent(who)).rows;
   let hits = [];
   if (!w.tail || now - w.scan >= SCAN) {
-    hits = (await query(env, who, 'recent')).messages;
+    hits = await recent(who);
     w.scan = now;
     w.tail = hits.find(m => m.tail)?.tail || w.tail;
   }
   if (!w.tail) return [];
-  const air = (await query(env, { field: 'tail', values: [w.tail] }, 'recent')).messages;
+  const air = await recent({ field: 'tail', values: [w.tail] });
   return A.build(A.merge(A.own(A.ofFlight(air, hits, who.as)), hits)).rows;
 }
 
@@ -125,7 +127,7 @@ async function watch(env, site, w, tools) {
   let changed = !old;
   for (const m of list) if (!seen[m.key]) { seen[m.key] = m.t; changed = true; }
   // Noté avant l'envoi : en cas de panne, mieux vaut un message manqué qu'une notification répétée chaque minute.
-  await env.DB.prepare('UPDATE watch SET scan=?, tail=?, seen=COALESCE(?, seen) WHERE q=?').bind(w.scan, w.tail, changed ? JSON.stringify(seen) : null, w.q).run();
+  await env.DB.prepare('UPDATE watch SET scan=?, tail=?, seen=COALESCE(?, seen), next=MAX(next, ?) WHERE q=?').bind(w.scan, w.tail, changed ? JSON.stringify(seen) : null, w.keyed ? now + 600000 : 0, w.q).run();
   if (!fresh.length) return 0;
   const { results } = await env.DB.prepare('SELECT s.* FROM subs s JOIN follows f ON f.sub=s.id WHERE f.q=?').bind(w.q).all();
   const top = fresh[0], other = [top.flight, top.tail].find(x => x && x.replace(/-/g, '') !== w.q.replace(/-/g, ''));
@@ -133,11 +135,24 @@ async function watch(env, site, w, tools) {
   return send(env, site, results.slice(0, 40), { title: other ? `${w.q} (${other})` : w.q, body, q: w.q, tag: String(top.id) });
 }
 
+// Essaie la clé Airframes une fois, à son installation ou à son remplacement. Résultat dans meta, ligne « airframes ».
+async function checkKey(env, { query }) {
+  const key = env.AIRFRAMES_KEY?.trim();
+  if (!key) return;
+  const id = b64(await crypto.subtle.digest('SHA-256', enc.encode(key))).slice(0, 8);
+  const old = (await env.DB.prepare("SELECT v FROM meta WHERE k='airframes'").first())?.v;
+  if (old?.startsWith(id)) return;
+  let res = 'ok';
+  try { await query(env, { field: 'tail', values: ['F-HEPA'] }, 'recent', undefined, { only: 'key' }); } catch (e) { res = e.code || 'erreur'; }
+  await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('airframes', ?1) ON CONFLICT(k) DO UPDATE SET v=?1").bind(`${id} ${res}`).run();
+}
+
 // Passage de surveillance. Peut être appelé par n'importe qui sans effet : chaque avion n'est pris qu'une fois par minute.
 async function tick(request, env, tools) {
   const now = Date.now();
   const { results } = await env.DB.prepare('UPDATE watch SET next=? WHERE q IN (SELECT q FROM watch WHERE next<=? ORDER BY next LIMIT ?) RETURNING q, tail, scan, seen').bind(now + EVERY, now, BATCH).all();
   await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('tick', ?1) ON CONFLICT(k) DO UPDATE SET v=?1 WHERE CAST(v AS INTEGER) < ?2").bind(String(now), now - 50000).run();
+  await checkKey(env, tools);
   const sent = await Promise.all(results.map(w => watch(env, new URL(request.url).origin, w, tools)));
   return tools.json({ ok: true, checked: results.length, sent: sent.reduce((a, b) => a + b, 0) });
 }

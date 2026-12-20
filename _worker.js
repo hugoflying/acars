@@ -69,28 +69,46 @@ const json = (body, status = 200, extra = {}) => new Response(JSON.stringify(bod
 
 // Une requête Airframes. Renvoie { messages, next }, ou lève une erreur { code, status, wait }.
 const fail = (code, status, wait) => Object.assign(new Error(code), { code, status, wait });
-export async function query(env, who, name, before) {
+// Deux accès : sans clé (60 requêtes par minute) et avec la clé AIRFRAMES_KEY (10 par minute, 500 par jour en gratuit).
+// Le premier sert d'abord, la clé prend le relais s'il est refusé. Tant qu'il est bloqué, l'ordre est inversé.
+let openUntil = 0;
+async function ask(env, body, { only, spare } = {}) {
+  const key = env.AIRFRAMES_KEY?.trim();
+  const ways = only === 'key' ? [true] : !key ? [false] : !spare && Date.now() < openUntil ? [true, false] : [false, true];
+  let first;
+  for (const keyed of ways) {
+    // La surveillance ne puise pas dans le quota de la clé pour un simple trop-plein : elle réessaie une minute après.
+    if (keyed && spare && first?.code === 'quota') continue;
+    let r, err;
+    try {
+      r = await fetch(API, {
+        method: 'POST', body, signal: AbortSignal.timeout(28000),
+        headers: { 'content-type': 'application/json', accept: 'application/json', ...(keyed ? { authorization: `Bearer ${key}`, 'x-api-key': key } : {}) },
+      });
+      if (r.status === 401 || r.status === 403) err = fail('cle', 502);
+      else if (r.status === 422) err = fail('lent', 504);
+      else if (r.status === 429) err = fail('quota', 429, Number(r.headers.get('retry-after')) || undefined);
+      else if (!r.ok) err = fail('indisponible', 502);
+    } catch (e) { err = fail(e?.name === 'TimeoutError' ? 'lent' : 'indisponible', 502); }
+    if (!err) return { r, keyed };
+    if (!keyed && (err.code === 'quota' || err.code === 'cle')) openUntil = Date.now() + (err.code === 'cle' ? 600 : Math.min(err.wait || 60, 600)) * 1000;
+    first ||= err;
+    if (err.code === 'lent') break;              // recherche trop lourde : l'autre accès n'irait pas plus vite
+  }
+  throw first;
+}
+export async function query(env, who, name, before, opts) {
   const win = WINDOWS[who.field][name], iso = h => new Date(Date.now() - h * 3600000).toISOString();
-  let r;
-  try {
-    r = await fetch(API, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json', ...(env.AIRFRAMES_KEY ? { 'x-api-key': env.AIRFRAMES_KEY } : {}) },
-      body: JSON.stringify({
-        query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
-          // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
-          ...(who.field === 'tail' ? [{ field: 'label', op: 'in', value: SKIP, negate: true }] : [])] },
-        since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,
-      }),
-      signal: AbortSignal.timeout(28000),
-    });
-  } catch { throw fail('indisponible', 502); }
-  if (r.status === 401 || r.status === 403) throw fail('cle', 502);
-  if (r.status === 422) throw fail('lent', 504);
-  if (r.status === 429) throw fail('quota', 429, Number(r.headers.get('retry-after')) || undefined);
-  const d = r.ok ? await r.json().catch(() => null) : null;
+  const { r, keyed } = await ask(env, JSON.stringify({
+    query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
+      // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
+      ...(who.field === 'tail' ? [{ field: 'label', op: 'in', value: SKIP, negate: true }] : [])] },
+    since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,
+  }), opts);
+  const d = await r.json().catch(() => null);
   if (!Array.isArray(d?.messages)) throw fail('indisponible', 502);
   return {
+    keyed,
     // Par callsign, ne garder que les messages qui portent exactement ce callsign.
     messages: d.messages.map(slim).filter(m => !who.as || m.flight === who.as),
     next: who.field === 'tail' && d.messages.length >= LIMIT ? d.next_before_id : null,

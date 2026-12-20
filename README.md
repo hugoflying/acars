@@ -11,6 +11,8 @@ PWA : messages ACARS d'un avion, par immatriculation ou callsign, filtrables par
 
 Projet Pages > Settings > Variables and Secrets > ajouter le secret `AIRFRAMES_KEY`, puis relancer un déploiement. Aucun code à modifier.
 
+L'accès sans clé (60 requêtes par minute) sert en premier ; la clé (10 par minute, 500 par jour en gratuit) prend le relais s'il est refusé, et inversement. Pour mettre la clé en premier avec une offre payante, changer l'ordre dans `ask` (`_worker.js`).
+
 ## Notifications des avions suivis
 
 - `wrangler.jsonc` relie le site à la base D1 `acars-push` (tables : `schema.sql`). Ce fichier remplace les liaisons du tableau de bord ; les secrets, eux, restent dans le tableau de bord.
