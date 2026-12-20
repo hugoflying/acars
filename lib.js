@@ -147,15 +147,16 @@ function build(raw) {
     const up = m.text.toUpperCase();
     return { ...m, key: [m.tail, m.dir, m.flat.slice(0, 80)].join('|'), type: (TYPES.find(([, f]) => f(m.label, up)) || ['Autres'])[0] };
   });
-  return { rows: rows.concat(events).sort((a, b) => b.t - a.t), etas };
+  // Départs et arrivées bloc, décollages, atterrissages : pas affichés, mais gardés pour la carte (« Arrivé à… »).
+  return { rows: rows.sort((a, b) => b.t - a.t), events: events.sort((a, b) => b.t - a.t), etas };
 }
 
 // Résumé d'un vol : destination, ETA ou arrivée, dernier message. Sert à la carte et aux avions suivis.
-function summary(all, { rows: every, etas }) {
+function summary(all, { rows: every, events = [], etas }) {
   const raw = own(all), rows = own(every);
   if (!raw.length) return null;
   const m = mainOf(raw), same = raw.filter(r => r.flight === m.flight && r.tail === m.tail);
-  const down = rows.find(r => r.ev && r.flight === m.flight && r.tail === m.tail && /Atterrissage|Arrivée/.test(r.ev[0]));
+  const down = own(events).find(r => r.flight === m.flight && r.tail === m.tail && /Atterrissage|Arrivée/.test(r.ev[0]));
   const last = rows[0];
   return {
     tail: m.tail, flight: m.flight, to: same.find(r => r.to)?.to || '', eta: etas.get(m.flight) || null,
