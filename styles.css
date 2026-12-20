@@ -41,8 +41,8 @@ input::placeholder{color:inherit;opacity:.7;font-weight:500;text-transform:none}
 
 main{max-width:760px;margin:auto;padding:14px max(14px,env(safe-area-inset-right)) calc(var(--safe-b) + 24px) max(14px,env(safe-area-inset-left))}
 body:has(#foot:not([hidden])) main{padding-bottom:calc(var(--tab-h) + var(--safe-b) + 14px)}
-#hero{padding-top:9vh}
-h1{margin:0 0 26px;max-width:7em;font-size:44px;line-height:1.02;font-weight:800;letter-spacing:-.045em}
+#hero{padding-top:14px}
+h1{margin:0 0 18px;font-size:34px;line-height:1.1;font-weight:800;letter-spacing:-.045em}
 #hero form{height:60px;padding-left:18px;border-radius:16px;background:var(--card);box-shadow:var(--shade)}
 #hero form>svg,#hero input::placeholder{color:var(--soft);opacity:1}
 #hero input{font-size:20px}
