@@ -11,7 +11,7 @@ PWA : messages ACARS d'un avion, par immatriculation ou callsign, filtrables par
 
 Projet Pages > Settings > Variables and Secrets > ajouter le secret `AIRFRAMES_KEY`, puis relancer un déploiement. Aucun code à modifier.
 
-L'accès sans clé (60 requêtes par minute) sert en premier ; la clé (10 par minute, 500 par jour en gratuit) prend le relais s'il est refusé, et inversement. Pour mettre la clé en premier avec une offre payante, changer l'ordre dans `ask` (`_worker.js`).
+L'accès sans clé (60 requêtes par minute) sert en premier ; la clé (10 par minute, 500 par jour en gratuit) prend le relais s'il est refusé, et inversement. La clé doit être de type « Full access » : Airframes refuse la recherche aux clés « Read-only ». Pour mettre la clé en premier avec une offre payante, changer l'ordre dans `ask` (`_worker.js`).
 
 ## Notifications des avions suivis
 

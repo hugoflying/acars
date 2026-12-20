@@ -147,5 +147,7 @@ header #refresh{position:absolute;left:0;right:0;bottom:0;height:2px;background:
 header #refresh[hidden]{display:none}
 #flight:not([hidden])~#list{padding-top:14px}
 .plane{display:block;margin:-2px 0 2px;padding:6px 0;color:var(--accent);font-size:15px;font-weight:700;text-align:left}
-.event .plane{margin:0;padding:4px 0;flex-basis:100%;font-size:15px}
+.event:has(.plane){flex-direction:column;align-items:center;gap:0}
+.event:has(.plane)::before,.event:has(.plane)::after{display:none}
+.event .plane{margin:0;padding:4px 0 8px;font-size:15px;text-align:center}
 .off .plane{color:var(--soft)}
