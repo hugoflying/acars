@@ -1,5 +1,5 @@
 // Garde l'interface disponible hors ligne. Les messages ne sont jamais mis en cache.
-const CACHE = 'acars-25';
+const CACHE = 'acars-26';
 const SHELL = ['/', '/styles.css', '/lib.js', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/manrope.woff2', '/mono.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())));

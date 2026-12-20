@@ -9,6 +9,9 @@ const API = 'https://api.airframes.io/v1/messages/search';
 const LIMIT = 100;
 // Labels techniques ou chiffrés, jamais lisibles : écartés dès la requête.
 const SKIP = ['_d', 'Q0', 'SQ', 'SA', 'MA', ':;', 'AA', 'BA', 'A0', 'B0', 'A6', 'B6', 'B9'];
+// Sur toute une compagnie, ces labels (positions, mesures moteur, comptes rendus automatiques) noieraient le reste.
+// Ils restent disponibles en ouvrant l'avion.
+const BULK = [...SKIP, 'H1', '2F', '1G', '2T', '2N', '26'];
 // Fenêtres de recherche, en heures avant maintenant : [début, fin]. 3 jours au total.
 // L'immatriculation se cherche d'un coup. Le callsign n'est pas indexé chez Airframes : une journée entière peut
 // dépasser leur délai de 20 s, alors qu'une tranche de 6 h répond en 2 à 3 s. L'app en demande plusieurs à la fois.
@@ -116,7 +119,7 @@ export async function query(env, who, name, before, opts) {
   const { r, keyed } = await ask(env, JSON.stringify({
     query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
       // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
-      ...(who.field !== 'callsign' ? [{ field: 'label', op: 'in', value: SKIP, negate: true }] : [])] },
+      ...(who.field !== 'callsign' ? [{ field: 'label', op: 'in', value: who.field === 'airline' ? BULK : SKIP, negate: true }] : [])] },
     since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,
   }), opts);
   const d = await r.json().catch(() => null);

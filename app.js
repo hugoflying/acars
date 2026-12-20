@@ -33,7 +33,7 @@ let S = null, run = 0;   // S : recherche affichée ; run : ignore les réponses
 const PAGES = 30;      // requêtes par chargement, pour ménager le quota
 async function load() {
   const id = run, s = S;
-  let left = S.fleet ? 5 : PAGES, failed = null, goal = build(s.raw).rows.length + 40;
+  let left = S.fleet ? 10 : PAGES, failed = null, goal = build(s.raw).rows.length + 30;
   s.busy = true; s.error = '';
   render();
   const step = async ([win, before, again, tail]) => {
@@ -50,7 +50,7 @@ async function load() {
     if (id !== run) return;
     if (!s.todo) { s.todo = d.plan.slice(1).map(w => [w]); s.total = d.plan.length; win = d.plan[0]; }
     s.last = Date.now();
-    if (d.field === 'airline') { if (!s.fleet) left = 5; s.fleet = { code: d.code, name: d.name }; }
+    if (d.field === 'airline') { if (!s.fleet) left = 9; s.fleet = { code: d.code, name: d.name }; }
     if (!tail) { s.field = d.field; s.ident = d.as || ''; s.as = d.number ? d.as : ''; }
     if (d.next) s.todo.unshift([win, d.next, false, tail]); else if (!tail) s.done++;
     const more = add(s, d.messages, tail);
