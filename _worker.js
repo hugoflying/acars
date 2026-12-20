@@ -13,16 +13,22 @@ const SKIP = ['_d', 'Q0', 'SQ', 'SA', 'MA', ':;', 'AA', 'BA', 'A0', 'B0', 'A6', 
 // L'immatriculation se cherche d'un coup. Le callsign n'est pas indexé chez Airframes : une journée entière peut
 // dépasser leur délai de 20 s, alors qu'une tranche de 6 h répond en 2 à 3 s. L'app en demande plusieurs à la fois.
 const SLICES = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['t' + i, [(i + 1) * 6, i * 6]]));
-const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES } };
-const PLAN = { tail: ['all'], callsign: Object.keys(SLICES) };
+const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES }, airline: { recent: [1, 0], all: [72, 0] } };
+const PLAN = { tail: ['all'], airline: ['all'], callsign: Object.keys(SLICES) };
 
 // Codes IATA / OACI : les messages utilisent surtout la forme IATA (FR06AE pour RYR6AE).
 const AIRLINES = 'FR RYR,RK RUK,RR RYS,W6 WZZ,W4 WMT,W9 WUK,H4 HYS,5F FIA,AF AFR,U2 EZY,EC EJU,DS EZS,V7 VOE,VY VLG,TO TVF,HV TRA,BA BAW,LH DLH,KL KLM,IB IBE,TP TAP,AZ ITY,LX SWR,OS AUA,SN BEL,SK SAS,EI EIN,AT RAM,TK THY,EK UAE,QR QTR,DL DAL,UA UAL,AA AAL,AC ACA,BT BTI,LO LOT,A3 AEE,PC PGT'
   .split(',').map(x => x.split(' '));
 
+const NAMES = { RYR: 'Ryanair', RUK: 'Ryanair UK', RYS: 'Buzz', WZZ: 'Wizz Air', WMT: 'Wizz Air Malta', WUK: 'Wizz Air UK', HYS: 'HiSky', FIA: 'FlyOne', AFR: 'Air France', EZY: 'easyJet', EJU: 'easyJet Europe', EZS: 'easyJet Switzerland', VOE: 'Volotea', VLG: 'Vueling', TVF: 'Transavia France', TRA: 'Transavia', BAW: 'British Airways', DLH: 'Lufthansa', KLM: 'KLM', IBE: 'Iberia', TAP: 'TAP Air Portugal', ITY: 'ITA Airways', SWR: 'Swiss', AUA: 'Austrian', BEL: 'Brussels Airlines', SAS: 'SAS', EIN: 'Aer Lingus', RAM: 'Royal Air Maroc', THY: 'Turkish Airlines', UAE: 'Emirates', QTR: 'Qatar Airways', DAL: 'Delta', UAL: 'United', AAL: 'American Airlines', ACA: 'Air Canada', BTI: 'airBaltic', LOT: 'LOT', AEE: 'Aegean', PGT: 'Pegasus' };
+
 export function parse(input) {
   const raw = String(input || '').toUpperCase().replace(/\s+/g, '');
-  if (!/^[A-Z0-9-]{3,10}$/.test(raw)) return null;
+  if (!/^[A-Z0-9-]{2,10}$/.test(raw)) return null;
+  // Compagnie : code OACI (AFR), ou code IATA connu (AF).
+  const fleet = AIRLINES.find(p => p.includes(raw)) || (/^[A-Z]{3}$/.test(raw) ? [raw, raw] : null);
+  if (fleet) return { field: 'airline', name: NAMES[fleet[1]] || '', code: fleet[1], values: [...new Set([fleet[1], fleet[0]])] };
+  if (raw.length < 3) return null;
   const s = raw.replace(/-/g, '');
   const cs = /^([A-Z]{3}|[A-Z]{2}|[A-Z]\d|\d[A-Z])0*(\d[A-Z0-9]{0,4})$/.exec(s);
   const tailLike = raw.includes('-') || /^N[1-9]\d{0,4}[A-Z]{0,2}$/.test(s) || /^(JA\d{3,4}[A-Z]?|HL\d{4})$/.test(s);
@@ -72,7 +78,10 @@ const fail = (code, status, wait) => Object.assign(new Error(code), { code, stat
 // Deux accès : sans clé (60 requêtes par minute) et avec la clé AIRFRAMES_KEY (10 par minute, 500 par jour en gratuit).
 // Le premier sert d'abord, la clé prend le relais s'il est refusé. Tant qu'il est bloqué, l'ordre est inversé.
 let openUntil = 0;
-async function ask(env, body, { only, spare } = {}) {
+// Façons d'envoyer la clé : la documentation et le site d'Airframes ne disent pas la même chose selon les versions.
+const STYLES = [k => ({ authorization: 'Bearer ' + k }), k => ({ 'x-api-key': k })];
+let style = 0;
+async function ask(env, body, { only, spare, trace } = {}) {
   const key = env.AIRFRAMES_KEY?.trim();
   const ways = only === 'key' ? [true] : !key ? [false] : !spare && Date.now() < openUntil ? [true, false] : [false, true];
   let first;
@@ -81,10 +90,15 @@ async function ask(env, body, { only, spare } = {}) {
     if (keyed && spare && first?.code === 'quota') continue;
     let r, err;
     try {
-      r = await fetch(API, {
-        method: 'POST', body, signal: AbortSignal.timeout(28000),
-        headers: { 'content-type': 'application/json', accept: 'application/json', ...(keyed ? { authorization: `Bearer ${key}`, 'x-api-key': key } : {}) },
-      });
+      for (let n = 0; n < (keyed ? STYLES.length : 1); n++) {
+        r = await fetch(API, {
+          method: 'POST', body, signal: AbortSignal.timeout(28000),
+          headers: { 'content-type': 'application/json', accept: 'application/json', ...(keyed ? STYLES[style](key) : {}) },
+        });
+        if (!keyed || r.status !== 401 && r.status !== 403) break;
+        trace?.push(`${style}:${r.status} ${(await r.clone().text()).replaceAll(key, '***').slice(0, 160)}`);
+        style = (style + 1) % STYLES.length;
+      }
       if (r.status === 401 || r.status === 403) err = fail('cle', 502);
       else if (r.status === 422) err = fail('lent', 504);
       else if (r.status === 429) err = fail('quota', 429, Number(r.headers.get('retry-after')) || undefined);
@@ -102,7 +116,7 @@ export async function query(env, who, name, before, opts) {
   const { r, keyed } = await ask(env, JSON.stringify({
     query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
       // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
-      ...(who.field === 'tail' ? [{ field: 'label', op: 'in', value: SKIP, negate: true }] : [])] },
+      ...(who.field !== 'callsign' ? [{ field: 'label', op: 'in', value: SKIP, negate: true }] : [])] },
     since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,
   }), opts);
   const d = await r.json().catch(() => null);
@@ -111,7 +125,7 @@ export async function query(env, who, name, before, opts) {
     keyed,
     // Par callsign, ne garder que les messages qui portent exactement ce callsign.
     messages: d.messages.map(slim).filter(m => !who.as || m.flight === who.as),
-    next: who.field === 'tail' && d.messages.length >= LIMIT ? d.next_before_id : null,
+    next: who.field !== 'callsign' && d.messages.length >= LIMIT ? d.next_before_id : null,
   };
 }
 
@@ -125,7 +139,7 @@ async function messages(request, env) {
   const before = /^\d{1,18}$/.test(p.get('before') || '') ? Number(p.get('before')) : undefined;
   try {
     const d = await query(env, who, name, before);
-    return json({ field: who.field, as: who.as, number: who.number, messages: d.messages, next: d.next, plan });
+    return json({ field: who.field, as: who.as, number: who.number, name: who.name, code: who.code, messages: d.messages, next: d.next, plan });
   } catch (e) {
     if (!e.code) throw e;
     return json({ error: e.code, wait: e.wait }, e.status);

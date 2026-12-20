@@ -73,7 +73,7 @@ async function subscribe(request, env, { json, parse }) {
   try { url = new URL(s.endpoint); } catch { return json({ error: 'format' }, 400); }
   const key = /^[A-Za-z0-9_-]{80,100}$/.test(s.keys?.p256dh || ''), auth = /^[A-Za-z0-9_-]{16,32}$/.test(s.keys?.auth || '');
   if (url.protocol !== 'https:' || !HOSTS.test(url.hostname) || s.endpoint.length > 1000 || !key || !auth || !Array.isArray(b.follows)) return json({ error: 'format' }, 400);
-  const follows = [...new Set(b.follows.filter(q => typeof q === 'string').map(q => q.toUpperCase().replace(/\s+/g, '')).filter(parse))].slice(0, MAX);
+  const follows = [...new Set(b.follows.filter(q => typeof q === 'string').map(q => q.toUpperCase().replace(/\s+/g, '')).filter(q => parse(q) && parse(q).field !== 'airline'))].slice(0, MAX);
   const id = b64(await crypto.subtle.digest('SHA-256', enc.encode(s.endpoint)));
   if (!follows.length) { await drop(env, id); return json({ ok: true, ready: true }); }
   const known = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM subs) AS n, (SELECT COUNT(*) FROM subs WHERE id=?) AS mine').bind(id).first();
@@ -139,11 +139,12 @@ async function watch(env, site, w, tools) {
 async function checkKey(env, { query }) {
   const key = env.AIRFRAMES_KEY?.trim();
   if (!key) return;
-  const id = b64(await crypto.subtle.digest('SHA-256', enc.encode(key))).slice(0, 8);
+  const id = b64(await crypto.subtle.digest('SHA-256', enc.encode(key))).slice(0, 8) + 'b';
   const old = (await env.DB.prepare("SELECT v FROM meta WHERE k='airframes'").first())?.v;
   if (old?.startsWith(id)) return;
   let res = 'ok';
-  try { await query(env, { field: 'tail', values: ['F-HEPA'] }, 'recent', undefined, { only: 'key' }); } catch (e) { res = e.code || 'erreur'; }
+  const trace = [];
+  try { await query(env, { field: 'tail', values: ['F-HEPA'] }, 'recent', undefined, { only: 'key', trace }); } catch (e) { res = [e.code || 'erreur', key.length + ' car.', ...trace].join(' | '); }
   await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('airframes', ?1) ON CONFLICT(k) DO UPDATE SET v=?1").bind(`${id} ${res}`).run();
 }
 

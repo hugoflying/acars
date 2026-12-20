@@ -18,7 +18,7 @@ const call = window.ACARS_API || (async params => {
   return body;
 });
 const ERRORS = {
-  format: 'Format non reconnu. Exemples : EI-ENF, F-HBAB, RYR6AE, FR6AE.',
+  format: 'Format non reconnu. Exemples : F-HBAB, RYR6AE, ou AFR pour une compagnie.',
   lent: 'Recherche trop longue côté Airframes. Réessayer, ou chercher par immatriculation.',
   quota: 'Limite de requêtes atteinte.',
   cle: 'Accès refusé par Airframes : clé API absente ou invalide.',
@@ -33,7 +33,7 @@ let S = null, run = 0;   // S : recherche affichée ; run : ignore les réponses
 const PAGES = 30;      // requêtes par chargement, pour ménager le quota
 async function load() {
   const id = run, s = S;
-  let left = PAGES, failed = null;
+  let left = S.fleet ? 5 : PAGES, failed = null, goal = build(s.raw).rows.length + 40;
   s.busy = true; s.error = '';
   render();
   const step = async ([win, before, again, tail]) => {
@@ -50,6 +50,7 @@ async function load() {
     if (id !== run) return;
     if (!s.todo) { s.todo = d.plan.slice(1).map(w => [w]); s.total = d.plan.length; win = d.plan[0]; }
     s.last = Date.now();
+    if (d.field === 'airline') { if (!s.fleet) left = 5; s.fleet = { code: d.code, name: d.name }; }
     if (!tail) { s.field = d.field; s.ident = d.as || ''; s.as = d.number ? d.as : ''; }
     if (d.next) s.todo.unshift([win, d.next, false, tail]); else if (!tail) s.done++;
     const more = add(s, d.messages, tail);
@@ -61,6 +62,7 @@ async function load() {
       remember(s.q);
       render();
       seen();
+      if (s.fleet && s.known.size >= goal) left = 0;      // compagnie : assez de messages, la suite à la demande
     } else progress();
   };
   if (!s.todo) await step([]);
@@ -132,6 +134,12 @@ function arrival(s) {
 }
 
 function card(s) {
+  if (S.fleet) {
+    const n = new Set(build(S.raw).rows.map(m => m.tail)).size;
+    flight.hidden = !n;
+    flight.replaceChildren(el('div', 'who', el('p', 'big', S.fleet.code), ...(S.fleet.name ? [el('p', 'tail', S.fleet.name)] : [])), el('dl', '', el('div', '', el('dt', '', n > 1 ? 'Avions' : 'Avion'), el('dd', '', String(n)))));
+    return;
+  }
   flight.hidden = !s;
   if (!s) return;
   const facts = el('dl', ''), a = arrival(s);
@@ -153,19 +161,22 @@ function scope() {
 }
 
 function bubble(m, main) {
+  // Compagnie : chaque message dit son vol et son avion ; toucher ouvre l'avion.
+  const go = S.fleet ? el('button', 'plane', [m.flight, m.tail].filter(Boolean).join(', ')) : null;
+  if (go) { go.type = 'button'; go.onclick = () => search(m.tail || m.flight); }
   if (m.ev) {
     const t = el('time', '', `${DATE.format(m.at2)} · ${m.ev[1]} UTC`);
-    return el('li', 'event' + (S.fresh.has(m.key) ? ' fresh' : '') + (m.mine === false ? ' off' : ''), el('span', '', m.ev[0] + ' ', ...(m.ev[2] ? [m.ev[2] + ' '] : []), t));
+    return el('li', 'event' + (S.fresh.has(m.key) ? ' fresh' : '') + (m.mine === false ? ' off' : ''), el('span', '', m.ev[0] + ' ', ...(m.ev[2] ? [m.ev[2] + ' '] : []), t), ...(go ? [go] : []));
   }
   const up = m.dir === 'uplink', li = el('li', (up ? 'msg up' : 'msg') + (m.mine === false ? ' off' : '') + (S.fresh.has(m.key) ? ' fresh' : '')), time = el('time', '', `${DATE.format(m.t)} · ${HOUR.format(m.t)} UTC`);
-  const other = S.ident ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
+  const other = S.ident || S.fleet ? '' : !main || m.flight !== main.flight || m.tail !== main?.tail ? m.flight || (m.tail !== main?.tail ? m.tail : '') : '';
   const lines = layout(m.text), table = lines.length > 1;
   const body = el('div', table ? 'body table' : 'body', ...lines.map(l => {
     const e = el('div', l.strong ? 'strong' : l.text ? '' : 'gap', l.text);
     e.style.setProperty('--pad', l.pad);      // la suite d'une ligne trop longue reste sous son début
     return e;
   }));
-  li.append(el('p', '', el('b', '', up ? 'Sol' : 'Avion'), time, ...(m.type === 'Autres' ? [] : [el('span', '', m.type)]), ...(other ? [el('span', '', other)] : []), ...(S.fresh.has(m.key) ? [el('span', 'new', 'Nouveau')] : [])), body);
+  li.append(el('p', '', el('b', '', up ? 'Sol' : 'Avion'), time, ...(m.type === 'Autres' ? [] : [el('span', '', m.type)]), ...(other ? [el('span', '', other)] : []), ...(S.fresh.has(m.key) ? [el('span', 'new', 'Nouveau')] : [])), ...(go ? [go] : []), body);
   if (lines.length > 10 || m.text.length > 420) {
     const open = S.open.has(m.key), b = el('button', 'open', open ? 'Réduire' : 'Tout afficher');
     b.type = 'button';
@@ -185,8 +196,8 @@ function render() {
     rows = !mixed ? every : only ? mine : immat,
     planes = new Set(rows.map(m => m.tail)).size > 1;      // vol assuré par plusieurs avions sur la période
   S.mixed = mixed && mine.length ? [mine.length, immat.length] : null;
-  card(S.sum = summary(S.raw, built));
-  star.hidden = !S.raw.length;
+  card(S.sum = S.fleet ? null : summary(S.raw, built));
+  star.hidden = !S.raw.length || !!S.fleet;
   star.setAttribute('aria-pressed', String(!!tracked(S)));
 
   const counts = new Map();
@@ -234,7 +245,7 @@ function render() {
     : S.busy || S.todo?.length ? ['Plus anciens', load] : [];
   more.hidden = !text || S.busy && !rows.length;
   more.disabled = S.busy;
-  more.textContent = S.busy ? 'Chargement des 3 derniers jours' : text || '';
+  more.textContent = S.busy ? S.fleet ? 'Chargement' : 'Chargement des 3 derniers jours' : text || '';
   more.onclick = go || null;
 }
 
@@ -258,7 +269,7 @@ async function pollNow() {
   if (!more) return card(S.sum);
   const fresh = build(s.raw).rows.filter(m => !s.known.has(m.key));
   if (fresh.length) { s.fresh = new Set(fresh.map(m => m.key)); fresh.forEach(m => s.known.add(m.key)); }
-  else if (!s.error) { card(S.sum = summary(s.raw, build(s.raw))); return; }      // rien à ajouter à la liste
+  else if (!s.error) { card(S.sum = s.fleet ? null : summary(s.raw, build(s.raw))); return; }      // rien à ajouter à la liste
   // La lecture en cours ne bouge pas : la hauteur ajoutée en haut est compensée.
   const down = scrollY > 120, h = document.body.scrollHeight;
   render();
@@ -305,7 +316,7 @@ const keep = l => { try { localStorage.setItem(FOLLOW, JSON.stringify(l)); } cat
 const nameOf = s => s.field === 'tail' && s.sum?.tail || s.q;
 const tracked = s => tracks().find(f => bare(f.q) === bare(nameOf(s)) || bare(f.q) === bare(s.q));
 function seen() {
-  const l = tracks(), f = S && l.find(x => bare(x.q) === bare(nameOf(S)) || bare(x.q) === bare(S.q));
+  const l = tracks(), f = S && !S.fleet && l.find(x => bare(x.q) === bare(nameOf(S)) || bare(x.q) === bare(S.q));
   if (!f) return;
   f.sum = summary(S.raw, build(S.raw)) || f.sum;
   f.seen = Math.max(f.seen || 0, f.sum?.last?.t || 0);
