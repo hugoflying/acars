@@ -6,6 +6,7 @@ const EVERY = 55000;          // un avion est interrogé au plus une fois par mi
 const BATCH = 5;              // avions par passage : au-delà, ils sont traités à tour de rôle
 const SCAN = 10 * 60000;      // par callsign : fréquence de recherche de l'avion (requête lente chez Airframes)
 const KEEP = 26 * 3600000;    // durée pendant laquelle un message déjà vu est retenu
+const KEEP_FLEET = 4 * 3600000; // compagnie : beaucoup plus de messages, mais cherchés sur 1 h seulement
 const FRESH = 3 * 3600000;    // un message plus ancien que cela, arrivé en retard, n'est pas notifié
 const MAX = 10, DEVICES = 200;
 // Seuls les services de notification des navigateurs sont acceptés.
@@ -73,7 +74,7 @@ async function subscribe(request, env, { json, parse }) {
   try { url = new URL(s.endpoint); } catch { return json({ error: 'format' }, 400); }
   const key = /^[A-Za-z0-9_-]{80,100}$/.test(s.keys?.p256dh || ''), auth = /^[A-Za-z0-9_-]{16,32}$/.test(s.keys?.auth || '');
   if (url.protocol !== 'https:' || !HOSTS.test(url.hostname) || s.endpoint.length > 1000 || !key || !auth || !Array.isArray(b.follows)) return json({ error: 'format' }, 400);
-  const follows = [...new Set(b.follows.filter(q => typeof q === 'string').map(q => q.toUpperCase().replace(/\s+/g, '')).filter(q => parse(q) && parse(q).field !== 'airline'))].slice(0, MAX);
+  const follows = [...new Set(b.follows.filter(q => typeof q === 'string').map(q => q.toUpperCase().replace(/\s+/g, '')).filter(parse))].slice(0, MAX);
   const id = b64(await crypto.subtle.digest('SHA-256', enc.encode(s.endpoint)));
   if (!follows.length) { await drop(env, id); return json({ ok: true, ready: true }); }
   const known = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM subs) AS n, (SELECT COUNT(*) FROM subs WHERE id=?) AS mine').bind(id).first();
@@ -99,7 +100,7 @@ async function rows(env, w, { parse, query }) {
   // L'accès avec clé est limité à 500 requêtes par jour : s'il a fallu s'en servir, espacer les passages.
   const recent = async q => { const d = await query(env, q, 'recent', undefined, { spare: true }); w.keyed ||= d.keyed; return d.messages; };
   const A = globalThis.ACARS, who = parse(w.q), now = Date.now();
-  if (who.field === 'tail') return A.build(await recent(who)).rows;
+  if (who.field !== 'callsign') return A.build(await recent(who)).rows;
   let hits = [];
   if (!w.tail || now - w.scan >= SCAN) {
     hits = await recent(who);
@@ -123,15 +124,22 @@ async function watch(env, site, w, tools) {
   }
   // Premier passage : ce qui existe déjà est retenu sans notification.
   const fresh = old ? list.filter(m => !old[m.key] && now - m.t < FRESH) : [];
-  const seen = Object.fromEntries(Object.entries(old || {}).filter(([, t]) => now - t < KEEP));
+  const fleet = tools.parse(w.q).field === 'airline', keepFor = fleet ? KEEP_FLEET : KEEP;
+  const seen = Object.fromEntries(Object.entries(old || {}).filter(([, t]) => now - t < keepFor));
   let changed = !old;
   for (const m of list) if (!seen[m.key]) { seen[m.key] = m.t; changed = true; }
   // Noté avant l'envoi : en cas de panne, mieux vaut un message manqué qu'une notification répétée chaque minute.
   await env.DB.prepare('UPDATE watch SET scan=?, tail=?, seen=COALESCE(?, seen), next=MAX(next, ?) WHERE q=?').bind(w.scan, w.tail, changed ? JSON.stringify(seen) : null, w.keyed ? now + 600000 : 0, w.q).run();
   if (!fresh.length) return 0;
   const { results } = await env.DB.prepare('SELECT s.* FROM subs s JOIN follows f ON f.sub=s.id WHERE f.q=?').bind(w.q).all();
+  const plus = n => n > 0 ? `\n+ ${n} autre${n > 1 ? 's' : ''}` : '';
+  // Compagnie : une seule notification, remplacée à chaque passage, avec les derniers messages sur une ligne chacun.
+  if (fleet) {
+    const one = m => `${m.flight || m.tail} : ${m.ev ? line(m) : m.text.replace(/\s+/g, ' ').slice(0, 90)}`;
+    return send(env, site, results.slice(0, 40), { title: `${w.q}, ${fresh.length > 1 ? fresh.length + ' nouveaux messages' : 'nouveau message'}`, body: fresh.slice(0, 4).map(one).join('\n') + plus(fresh.length - 4), q: w.q, tag: 'fleet-' + w.q });
+  }
   const top = fresh[0], other = [top.flight, top.tail].find(x => x && x.replace(/-/g, '') !== w.q.replace(/-/g, ''));
-  const body = line(top).slice(0, 400) + (fresh.length > 1 ? `\n+ ${fresh.length - 1} autre${fresh.length > 2 ? 's' : ''}` : '');
+  const body = line(top).slice(0, 400) + plus(fresh.length - 1);
   return send(env, site, results.slice(0, 40), { title: other ? `${w.q} (${other})` : w.q, body, q: w.q, tag: String(top.id) });
 }
 

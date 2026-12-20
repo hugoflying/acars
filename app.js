@@ -197,7 +197,7 @@ function render() {
     planes = new Set(rows.map(m => m.tail)).size > 1;      // vol assuré par plusieurs avions sur la période
   S.mixed = mixed && mine.length ? [mine.length, immat.length] : null;
   card(S.sum = S.fleet ? null : summary(S.raw, built));
-  star.hidden = !S.raw.length || !!S.fleet;
+  star.hidden = !S.raw.length;
   star.setAttribute('aria-pressed', String(!!tracked(S)));
 
   const counts = new Map();
@@ -293,7 +293,7 @@ const gauge = $('refresh');
 let gaugeAt = 0, polling = false;
 function fill() {
   const every = S ? 60000 : 120000, at = S ? S.last : followAt;
-  gauge.hidden = navigator.onLine === false || (S ? S.busy || !!S.error : !tracks().length);
+  gauge.hidden = navigator.onLine === false || (S ? S.busy || !!S.error : !planes().length);
   const p = polling ? 1 : Math.min(1, Math.max(0, (Date.now() - at) / every));
   gauge.style.transition = p < gaugeAt ? 'none' : '';            // repart de zéro sans glisser en arrière
   gauge.style.transform = `scaleX(${gaugeAt = p})`;
@@ -314,7 +314,9 @@ const bare = q => (q || '').replace(/-/g, '');
 const tracks = () => { try { return JSON.parse(localStorage.getItem(FOLLOW)) || window.ACARS_FOLLOW || []; } catch { return window.ACARS_FOLLOW || []; } };
 const keep = l => { try { localStorage.setItem(FOLLOW, JSON.stringify(l)); } catch {} };
 // Une recherche par immatriculation suit l'avion ; par callsign, elle suit le vol.
-const nameOf = s => s.field === 'tail' && s.sum?.tail || s.q;
+// Une compagnie suivie est notifiée, mais n'a pas de résumé sur l'accueil (requête trop lourde).
+const planes = () => tracks().filter(f => f.fleet === undefined);
+const nameOf = s => s.fleet ? s.fleet.code : s.field === 'tail' && s.sum?.tail || s.q;
 const tracked = s => tracks().find(f => bare(f.q) === bare(nameOf(s)) || bare(f.q) === bare(s.q));
 function seen() {
   const l = tracks(), f = S && !S.fleet && l.find(x => bare(x.q) === bare(nameOf(S)) || bare(x.q) === bare(S.q));
@@ -326,8 +328,8 @@ function seen() {
 star.addEventListener('click', () => {
   const on = tracked(S), l = tracks();
   if (on) keep(l.filter(f => f.q !== on.q));
-  else if (l.length >= MAX) { statusEl.textContent = `${MAX} avions suivis au maximum. En retirer un pour en ajouter un autre.`; scrollTo(0, 0); return; }
-  else { keep([...l, { q: nameOf(S), seen: 0 }]); seen(); }
+  else if (l.length >= MAX) { statusEl.textContent = `${MAX} favoris au maximum. En retirer un pour en ajouter un autre.`; scrollTo(0, 0); return; }
+  else { keep([...l, { q: nameOf(S), seen: 0, ...(S.fleet ? { fleet: S.fleet.name } : {}) }]); seen(); }
   star.setAttribute('aria-pressed', String(!on));
   // Premier suivi : c'est le bon moment pour demander l'autorisation. Jamais redemandé après un refus ou un arrêt.
   if (!on && pushState() === 'ask' && !pushOff()) enablePush(); else syncPush();
@@ -340,7 +342,7 @@ function showFollowed() {
     const s = f.sum, a = s && arrival(s), b = el('button', '');
     b.type = 'button';
     const isNew = s?.last && s.last.t > (f.seen || 0);
-    const head = el('span', 'row', el('b', '', f.q), el('span', 'sub', s ? [s.flight && bare(s.flight) !== bare(f.q) ? s.flight : s.tail !== f.q ? s.tail : '', s.to && 'vers ' + s.to].filter(Boolean).join(' ') : f.done ? 'Rien de capté récemment' : 'Recherche'));
+    const head = el('span', 'row', el('b', '', f.q), el('span', 'sub', f.fleet !== undefined ? f.fleet || 'Compagnie' : s ? [s.flight && bare(s.flight) !== bare(f.q) ? s.flight : s.tail !== f.q ? s.tail : '', s.to && 'vers ' + s.to].filter(Boolean).join(' ') : f.done ? 'Rien de capté récemment' : 'Recherche'));
     if (a) head.append(el('span', a[2] ? 'eta old' : 'eta', PARIS.format(a[0])));
     b.append(head);
     if (s?.last) b.append(el('span', isNew ? 'last new' : 'last', `${s.last.who ? s.last.who + ', ' : ''}${s.last.text}`));
@@ -406,8 +408,8 @@ function bell() {
   const box = el('div', 'bell'), text = el('div', '', el('b', '', 'Notifications'), el('small', '', pushNote || {
     install: 'Sur iPhone, ajouter d’abord l’app à l’écran d’accueil : Partager, puis « Sur l’écran d’accueil ».',
     denied: 'Bloquées dans les réglages du téléphone pour cette app.',
-    on: 'À chaque nouveau message d’un avion suivi, même app fermée.',
-    ask: 'Être prévenu des nouveaux messages des avions suivis.',
+    on: 'À chaque nouveau message des avions et compagnies suivis, même app fermée.',
+    ask: 'Être prévenu des nouveaux messages des avions et compagnies suivis.',
   }[st]));
   box.append(text);
   if (on || st === 'ask') {
@@ -420,13 +422,13 @@ function bell() {
 }
 async function refreshFollowed() {
   followAt = Date.now();
-  if (!tracks().length) return;
+  if (!planes().length) return;
   polling = true;
   try { await followedNow(); } finally { polling = false; }
 }
 async function followedNow() {
   const id = run;
-  for (const { q } of tracks()) {
+  for (const { q } of planes()) {
     let sum;
     try { const raw = await latest(q); sum = summary(raw, build(raw)); } catch (e) { if (e.message === 'quota') return; continue; }
     const l = tracks(), f = l.find(x => x.q === q);
