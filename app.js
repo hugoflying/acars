@@ -137,7 +137,7 @@ function card(s) {
   if (S.fleet) {
     const n = new Set(build(S.raw).rows.map(m => m.tail)).size;
     flight.hidden = !n;
-    flight.replaceChildren(el('div', 'who', el('p', 'big', S.fleet.code), ...(S.fleet.name ? [el('p', 'tail', S.fleet.name)] : [])), el('dl', '', el('div', '', el('dt', '', n > 1 ? 'Avions' : 'Avion'), el('dd', '', String(n)))));
+    flight.replaceChildren(el('div', 'who', el('p', 'big', S.fleet.code), ...(S.fleet.name ? [el('p', 'tail', S.fleet.name)] : [])), el('dl', '', el('div', '', el('dt', '', n > 1 ? 'Avions' : 'Avion'), el('dd', '', String(n)))), ...pick());
     return;
   }
   flight.hidden = !s;
@@ -145,8 +145,10 @@ function card(s) {
   const facts = el('dl', ''), a = arrival(s);
   if (s.to) facts.append(el('div', '', el('dt', '', 'Destination'), el('dd', '', s.to)));
   if (a) facts.append(el('div', '', el('dt', '', HOUR.format(a[0]) + ' UTC'), el('dd', '', PARIS.format(a[0]), el('small', '', ' Paris'))));
-  flight.replaceChildren(el('div', 'who', el('p', 'big', s.flight || s.tail || S.q), ...(s.flight ? [el('p', 'tail', s.tail)] : [])), facts, ...(a ? [el('p', a[2] ? 'age old' : 'age', a[1])] : []), ...(S.mixed ? [scope()] : []));
+  flight.replaceChildren(el('div', 'who', el('p', 'big', s.flight || s.tail || S.q), ...(s.flight ? [el('p', 'tail', s.tail)] : [])), facts, ...(a ? [el('p', a[2] ? 'age old' : 'age', a[1])] : []), ...(S.mixed ? [scope()] : []), ...pick());
 }
+// Une fois l'étoile mise, le choix des notifications est aussi dans la carte.
+const pick = () => { const f = tracked(S); return f && pushState() === 'on' ? [choice(f.q, () => card(S.sum))] : []; };
 // « Ce vol / Cette immat » : seulement si l'avion a aussi des messages hors du vol recherché.
 function scope() {
   const box = el('div', 'scope');
@@ -331,6 +333,7 @@ star.addEventListener('click', () => {
   else if (l.length >= MAX) { statusEl.textContent = `${MAX} favoris au maximum. En retirer un pour en ajouter un autre.`; scrollTo(0, 0); return; }
   else { keep([...l, { q: nameOf(S), seen: 0, ...(S.fleet ? { fleet: S.fleet.name } : {}) }]); seen(); }
   star.setAttribute('aria-pressed', String(!on));
+  card(S.sum);
   // Premier suivi : c'est le bon moment pour demander l'autorisation. Jamais redemandé après un refus ou un arrêt.
   if (!on && pushState() === 'ask' && !pushOff()) enablePush(); else syncPush();
 });
@@ -348,7 +351,7 @@ function showFollowed() {
     if (s?.last) b.append(el('span', isNew ? 'last new' : 'last', `${s.last.who ? s.last.who + ', ' : ''}${s.last.text}`));
     if (a) b.append(el('span', 'note', `${HOUR.format(a[0])} UTC. ${a[1]}`));
     b.onclick = () => search(f.q);
-    return b;
+    return el('div', 'item', b, ...(pushState() === 'on' ? [choice(f.q, showFollowed)] : []));
   }), ...(l.length ? [bell()] : []));
 }
 
@@ -384,13 +387,13 @@ async function enablePush() {
   try {
     // iPhone : l'autorisation doit être demandée directement au toucher, avant toute requête.
     if (await Notification.requestPermission() === 'granted') {
-      const sub = await subscription(true), d = await post({ sub, follows: tracks().map(f => f.q), hello: true });
+      const sub = await subscription(true), d = await post({ sub, follows: wishes(), hello: true });
       pushSet('on');
       if (!d.ready) pushNote = 'Le serveur de surveillance n’est pas encore en service.';
     }
   } catch { pushNote = 'Activation impossible pour le moment. Réessayer.'; }
   pushBusy = false;
-  if (!S) showFollowed();
+  if (S) card(S.sum); else showFollowed();
 }
 async function disablePush() {
   pushSet('off'); pushNote = '';
@@ -400,7 +403,26 @@ async function disablePush() {
 // Envoie la liste suivie au serveur, à chaque changement et à chaque ouverture.
 async function syncPush() {
   if (window.ACARS_PUSH || pushState() !== 'on') return;
-  try { const d = await post({ sub: await subscription(true), follows: tracks().map(f => f.q) }); pushNote = d.ready ? '' : 'Le serveur de surveillance ne répond plus.'; if (!S && pushNote) showFollowed(); } catch {}
+  try { const d = await post({ sub: await subscription(true), follows: wishes() }); pushNote = d.ready ? '' : 'Le serveur de surveillance ne répond plus.'; if (!S && pushNote) showFollowed(); } catch {}
+}
+const wishes = () => tracks().map(f => f.free ? { q: f.q, free: true } : f.q);
+// Choix propre à chaque suivi : tous les messages, ou seulement ceux écrits par quelqu'un.
+function choice(q, done) {
+  const now = !!tracks().find(f => f.q === q)?.free, box = el('div', 'choice');
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', `Notifications ${q}`);
+  box.append(el('span', '', 'Notifications'));
+  for (const [free, name] of [[false, 'Tous'], [true, 'Free text']]) {
+    const b = el('button', '', name);
+    b.type = 'button'; b.setAttribute('aria-pressed', String(now === free));
+    b.onclick = () => {
+      if (now === free) return;
+      const l = tracks(), f = l.find(x => x.q === q);
+      if (!f) return;
+      f.free = free; keep(l); syncPush(); done();
+    };
+    box.append(b);
+  }
+  return box;
 }
 function bell() {
   const st = pushState(), on = st === 'on';

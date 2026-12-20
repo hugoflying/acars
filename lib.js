@@ -70,6 +70,15 @@ const TYPES = [
   ['Technique', (l, t) => /\b(FAULT|FAIL|FAILED|INOP|MEL|ACMS|MAINT|MAINTENANCE)\b/.test(t) || /^#?CFB|^(FLR|WRN)\/|\bECAM\b/.test(t)],
 ];
 
+// « Free text » : message écrit par quelqu'un (équipage, dispatch, escale), et non produit par un système.
+const ROBOT = /MESSAGE AUTOMATIQUE|PKG INFO MSG|PARKING PREVIS|^\/[A-Z]{4,7}\.(DC|FS|OC|AD|TI|A)\d|^([A-Z]{4}\s+)*[A-Z]{4}-(SA|FT|FC|SP)\b|^(FLR|WRN)\/|^#?CFB|\bECAM\b|SIGNATURE RECEIVED|END OF LOADING|CONFIRM ATIS|\bATIS [A-Z]\b(?=[\s\S]*\b(RWY|QNH|TRL)\b)|LOADSHEET PRELIM|LDSHEET FINAL|\bZFW\b/;
+const HUMAN = /FREE ?TEXT|DISPATCH MSG|\/(DSP|DEPT|DEST|OPS|MCC)\b|\b(BONJOUR|BJR|BONSOIR|BSR|HELLO|HI|DEAR|GOOD (MORNING|AFTERNOON|EVENING)|MERCI|THANKS|THANK YOU|THX|TKS|CDLT|SLTS|RGDS|REGARDS|PLS|PLEASE|SVP|BON VOL)\b/;
+function isFree(m) {
+  if (m.ev) return false;
+  const t = m.text.toUpperCase();
+  return !ROBOT.test(t) && (HUMAN.test(t) || m.type !== 'Météo' && m.type !== 'Chargement');
+}
+
 // Les longs messages partent en blocs de 220 caractères : lettres de bloc consécutives vers l'avion (C, D, E…),
 // dernière lettre du numéro de message vers le sol (M30A, M30B…). Les blocs sont remis bout à bout.
 const HEAD = /^(QU|01)[A-Z0-9]{5,8}~\d/;
@@ -175,5 +184,5 @@ function ofFlight(air, hits, ident) {
 }
 const own = raw => raw.filter(m => m.mine !== false);
 
-globalThis.ACARS = { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf };
+globalThis.ACARS = { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf, isFree };
 }

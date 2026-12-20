@@ -74,7 +74,9 @@ async function subscribe(request, env, { json, parse }) {
   try { url = new URL(s.endpoint); } catch { return json({ error: 'format' }, 400); }
   const key = /^[A-Za-z0-9_-]{80,100}$/.test(s.keys?.p256dh || ''), auth = /^[A-Za-z0-9_-]{16,32}$/.test(s.keys?.auth || '');
   if (url.protocol !== 'https:' || !HOSTS.test(url.hostname) || s.endpoint.length > 1000 || !key || !auth || !Array.isArray(b.follows)) return json({ error: 'format' }, 400);
-  const follows = [...new Set(b.follows.filter(q => typeof q === 'string').map(q => q.toUpperCase().replace(/\s+/g, '')).filter(parse))].slice(0, MAX);
+  // Chaque suivi : « AFR », ou { q: 'AFR', free: true } pour ne recevoir que le free text.
+  const wish = new Map(b.follows.map(f => typeof f === 'string' ? { q: f } : f).filter(f => typeof f?.q === 'string')
+    .map(f => [f.q.toUpperCase().replace(/\s+/g, ''), f.free ? 1 : 0]).filter(([q]) => parse(q)).slice(0, MAX)), follows = [...wish.keys()];
   const id = b64(await crypto.subtle.digest('SHA-256', enc.encode(s.endpoint)));
   if (!follows.length) { await drop(env, id); return json({ ok: true, ready: true }); }
   const known = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM subs) AS n, (SELECT COUNT(*) FROM subs WHERE id=?) AS mine').bind(id).first();
@@ -82,11 +84,11 @@ async function subscribe(request, env, { json, parse }) {
   await env.DB.batch([
     env.DB.prepare('INSERT INTO subs (id, endpoint, p256dh, auth) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth').bind(id, s.endpoint, s.keys.p256dh, s.keys.auth),
     env.DB.prepare('DELETE FROM follows WHERE sub=?').bind(id),
-    ...follows.map(q => env.DB.prepare('INSERT INTO follows (sub, q) VALUES (?,?)').bind(id, q)),
+    ...follows.map(q => env.DB.prepare('INSERT INTO follows (sub, q, free) VALUES (?,?,?)').bind(id, q, wish.get(q))),
     ...follows.map(q => env.DB.prepare('INSERT OR IGNORE INTO watch (q, next) VALUES (?,0)').bind(q)),
     ...clean(env),
   ]);
-  if (b.hello) await send(env, new URL(request.url).origin, [{ id, endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }], { title: 'Notifications activées', body: follows.length > 1 ? `${follows.length} avions suivis` : `${follows[0]} est suivi`, tag: 'hello' });
+  if (b.hello) await send(env, new URL(request.url).origin, [{ id, endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }], { title: 'Notifications activées', body: follows.length > 1 ? `${follows.length} suivis` : `${follows[0]} est suivi`, tag: 'hello' });
   return json({ ok: true, ready: await ready(env) });
 }
 const ready = async env => Date.now() - Number((await env.DB.prepare("SELECT v FROM meta WHERE k='tick'").first())?.v || 0) < 10 * 60000;
@@ -131,16 +133,22 @@ async function watch(env, site, w, tools) {
   // Noté avant l'envoi : en cas de panne, mieux vaut un message manqué qu'une notification répétée chaque minute.
   await env.DB.prepare('UPDATE watch SET scan=?, tail=?, seen=COALESCE(?, seen), next=MAX(next, ?) WHERE q=?').bind(w.scan, w.tail, changed ? JSON.stringify(seen) : null, w.keyed ? now + 600000 : 0, w.q).run();
   if (!fresh.length) return 0;
-  const { results } = await env.DB.prepare('SELECT s.* FROM subs s JOIN follows f ON f.sub=s.id WHERE f.q=?').bind(w.q).all();
+  const { results } = await env.DB.prepare('SELECT s.*, f.free FROM subs s JOIN follows f ON f.sub=s.id WHERE f.q=?').bind(w.q).all();
+  // Deux envois : tout, ou seulement le free text, selon le choix fait pour ce suivi sur chaque appareil.
+  const sent = await Promise.all([[0, fresh], [1, fresh.filter(globalThis.ACARS.isFree)]].map(([free, msgs]) =>
+    msgs.length ? send(env, site, results.filter(d => (d.free ? 1 : 0) === free).slice(0, 40), compose(w.q, fleet, msgs)) : 0));
+  return sent[0] + sent[1];
+}
+function compose(q, fleet, fresh) {
   const plus = n => n > 0 ? `\n+ ${n} autre${n > 1 ? 's' : ''}` : '';
   // Compagnie : une seule notification, remplacée à chaque passage, avec les derniers messages sur une ligne chacun.
   if (fleet) {
     const one = m => `${m.flight || m.tail} : ${m.ev ? line(m) : m.text.replace(/\s+/g, ' ').slice(0, 90)}`;
-    return send(env, site, results.slice(0, 40), { title: `${w.q}, ${fresh.length > 1 ? fresh.length + ' nouveaux messages' : 'nouveau message'}`, body: fresh.slice(0, 4).map(one).join('\n') + plus(fresh.length - 4), q: w.q, tag: 'fleet-' + w.q });
+    return { title: `${q}, ${fresh.length > 1 ? fresh.length + ' nouveaux messages' : 'nouveau message'}`, body: fresh.slice(0, 4).map(one).join('\n') + plus(fresh.length - 4), q, tag: 'fleet-' + q };
   }
-  const top = fresh[0], other = [top.flight, top.tail].find(x => x && x.replace(/-/g, '') !== w.q.replace(/-/g, ''));
+  const top = fresh[0], other = [top.flight, top.tail].find(x => x && x.replace(/-/g, '') !== q.replace(/-/g, ''));
   const body = line(top).slice(0, 400) + plus(fresh.length - 1);
-  return send(env, site, results.slice(0, 40), { title: other ? `${w.q} (${other})` : w.q, body, q: w.q, tag: String(top.id) });
+  return { title: other ? `${q} (${other})` : q, body, q, tag: String(top.id) };
 }
 
 // Essaie la clé Airframes une fois, à son installation ou à son remplacement. Résultat dans meta, ligne « airframes ».
