@@ -67,7 +67,7 @@ async function load() {
   };
   if (!s.todo) await step([]);
   const lane = async () => { while (id === run && !failed && s.todo?.length && left > 0) await step(s.todo.shift()); };
-  await Promise.all([lane(), lane(), lane()]);
+  await Promise.all(s.fleet ? [lane()] : [lane(), lane(), lane()]);      // compagnie : du plus récent au plus ancien, sans trou
   if (id !== run) return;
   if (failed) {
     const e = failed;
@@ -78,7 +78,7 @@ async function load() {
   render();
 }
 function progress() {
-  if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
+  if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.fleet ? `Recherche des messages ${S.fleet.code}` : S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
 // Le même callsign peut voler sur un autre avion d'un jour à l'autre : pour ces avions-là, seuls les messages du vol
 // recherché sont gardés. Les autres vols affichés sont ceux de l'avion le plus récent (s.plane).
@@ -219,6 +219,7 @@ function render() {
     : S.raw.length ? 'Aucun message écrit sur 3 jours. Seuls des messages codés ont été captés.' + holes
     : `Aucun message capté pour ${S.q} sur 3 jours.` + holes + (S.field === 'callsign' ? ' Essayer avec l’immatriculation : l’équipage ne saisit pas toujours ce callsign.' : ''));
   if (!S.busy && !S.error && mixed && !mine.length) statusEl.textContent = `Aucun message écrit pour ${S.ident}. Ceux qui suivent concernent d’autres vols du même avion.${holes}`;
+  if (S.fleet && !S.busy && !S.error && !rows.length) statusEl.textContent = S.todo?.length ? `Que des messages codés pour ${S.fleet.code} jusqu’ici. Remonter plus loin avec « Plus anciens ».` : `Aucun message écrit capté pour ${S.fleet.code} sur 24 h.`;
   progress();
   // Saisie du type FR1234 : lever le doute avec le numéro de vol du billet.
   if (S.as && !S.error) statusEl.textContent = `Cherché comme callsign ${S.as}. Le numéro de vol du billet n’est pas transmis par l’avion. ${statusEl.textContent}`.trim();

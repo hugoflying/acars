@@ -16,8 +16,10 @@ const BULK = [...SKIP, 'H1', '2F', '1G', '2T', '2N', '26'];
 // L'immatriculation se cherche d'un coup. Le callsign n'est pas indexé chez Airframes : une journée entière peut
 // dépasser leur délai de 20 s, alors qu'une tranche de 6 h répond en 2 à 3 s. L'app en demande plusieurs à la fois.
 const SLICES = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['t' + i, [(i + 1) * 6, i * 6]]));
-const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES }, airline: { recent: [1, 0], all: [72, 0] } };
-const PLAN = { tail: ['all'], airline: ['all'], callsign: Object.keys(SLICES) };
+// Toute une compagnie : 24 h par tranches de 2 h, chargées dans l'ordre à la demande.
+const HOURS = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['h' + i, [(i + 1) * 2, i * 2]]));
+const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES }, airline: { recent: [1, 0], ...HOURS } };
+const PLAN = { tail: ['all'], airline: Object.keys(HOURS), callsign: Object.keys(SLICES) };
 
 // Codes IATA / OACI : les messages utilisent surtout la forme IATA (FR06AE pour RYR6AE).
 const AIRLINES = 'FR RYR,RK RUK,RR RYS,W6 WZZ,W4 WMT,W9 WUK,H4 HYS,5F FIA,AF AFR,U2 EZY,EC EJU,DS EZS,V7 VOE,VY VLG,TO TVF,HV TRA,BA BAW,LH DLH,KL KLM,IB IBE,TP TAP,AZ ITY,LX SWR,OS AUA,SN BEL,SK SAS,EI EIN,AT RAM,TK THY,EK UAE,QR QTR,DL DAL,UA UAL,AA AAL,AC ACA,BT BTI,LO LOT,A3 AEE,PC PGT'
