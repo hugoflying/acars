@@ -122,7 +122,9 @@ export async function query(env, who, name, before, opts) {
   const win = WINDOWS[who.field][name], iso = h => new Date(Date.now() - h * 3600000).toISOString();
   const { r, keyed } = await ask(env, JSON.stringify({
     query: who.field === 'airport' ? { group: 'all', children: [{ field: 'text', op: 'word', value: who.code },
-      { group: 'any', children: [{ field: 'wxobs', op: 'is', value: true }, ...['ATIS', 'METAR', 'TAF', 'SPECI'].map(w => ({ field: 'text', op: 'word', value: w }))] }] }
+      { group: 'any', children: [{ field: 'wxobs', op: 'is', value: true }, ...['ATIS', 'METAR', 'TAF', 'SPECI'].map(w => ({ field: 'text', op: 'word', value: w }))] }, { field: 'dir', op: 'is', value: 'uplink' },
+      // Pas les clairances, ni les demandes d'ATIS de l'équipage : seulement la météo reçue par l'avion.
+      { field: 'label', op: 'in', value: ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'B4', 'B9', 'A0', 'B0', '_d', 'SQ', 'Q0', 'H1', '2F'], negate: true }] }
     : { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
       // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
       ...(who.field !== 'callsign' ? [{ field: 'label', op: 'in', value: who.field === 'airline' ? BULK : SKIP, negate: true }] : [])] },
