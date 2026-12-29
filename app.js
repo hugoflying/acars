@@ -1,6 +1,8 @@
 'use strict';
 {
-const { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf } = window.ACARS;
+const { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf, weather } = window.ACARS;
+// Recherche par aéroport : seule la météo de ce terrain est gardée.
+const view = raw => { const r = build(raw); return S?.fleet?.wx ? { ...r, rows: weather(r.rows, S.fleet.code) } : r; };
 const $ = id => document.getElementById(id);
 const form = $('form'), input = $('q'), clear = $('clear'), types = $('types'), statusEl = $('status'), recent = $('recent'), flight = $('flight'), list = $('list'), more = $('more');
 const foot = $('foot'), hero = $('hero'), bar = $('bar'), root = document.documentElement;
@@ -18,7 +20,7 @@ const call = window.ACARS_API || (async params => {
   return body;
 });
 const ERRORS = {
-  format: 'Format non reconnu. Exemples : F-HBAB, RYR6AE, ou AFR pour une compagnie.',
+  format: 'Format non reconnu. Exemples : F-HBAB, RYR6AE, AFR pour une compagnie, LFPG pour la météo d’un aéroport.',
   lent: 'Recherche trop longue côté Airframes. Réessayer, ou chercher par immatriculation.',
   quota: 'Limite de requêtes atteinte.',
   cle: 'Accès refusé par Airframes : clé API absente ou invalide.',
@@ -33,7 +35,7 @@ let S = null, run = 0;   // S : recherche affichée ; run : ignore les réponses
 const PAGES = 30;      // requêtes par chargement, pour ménager le quota
 async function load() {
   const id = run, s = S;
-  let left = S.fleet ? 10 : PAGES, failed = null, goal = build(s.raw).rows.length + 30;
+  let left = S.fleet ? 10 : PAGES, failed = null, goal = view(s.raw).rows.length + 30;
   s.busy = true; s.error = '';
   render();
   const step = async ([win, before, again, tail]) => {
@@ -50,6 +52,7 @@ async function load() {
     if (id !== run) return;
     if (!s.todo) { s.todo = d.plan.slice(1).map(w => [w]); s.total = d.plan.length; win = d.plan[0]; }
     s.last = Date.now();
+    if (d.field === 'airport') { if (!s.fleet) left = 9; s.fleet = { code: d.code, name: d.name, wx: true }; }
     if (d.field === 'airline') { if (!s.fleet) left = 9; s.fleet = { code: d.code, name: d.name }; }
     if (!tail) { s.field = d.field; s.ident = d.as || ''; s.as = d.number ? d.as : ''; }
     if (d.next) s.todo.unshift([win, d.next, false, tail]); else if (!tail) s.done++;
@@ -58,7 +61,7 @@ async function load() {
       if (!s.tails.includes(t)) { s.tails.push(t); s.todo.unshift(['all', null, false, t]); }
     }
     if (more) {
-      s.known = new Set(build(s.raw).rows.map(m => m.key));
+      s.known = new Set(view(s.raw).rows.map(m => m.key));
       remember(s.q);
       render();
       seen();
@@ -78,7 +81,7 @@ async function load() {
   render();
 }
 function progress() {
-  if (S.busy && !S.error && !build(S.raw).rows.length) statusEl.textContent = S.fleet ? `Recherche des messages ${S.fleet.code}` : S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
+  if (S.busy && !S.error && !view(S.raw).rows.length) statusEl.textContent = S.fleet ? `Recherche des messages ${S.fleet.code}` : S.total > 1 ? `Recherche de ${S.q} : ${S.done * 72 / S.total} h sur 72` : '';
 }
 // Le même callsign peut voler sur un autre avion d'un jour à l'autre : pour ces avions-là, seuls les messages du vol
 // recherché sont gardés. Les autres vols affichés sont ceux de l'avion le plus récent (s.plane).
@@ -135,9 +138,9 @@ function arrival(s) {
 
 function card(s) {
   if (S.fleet) {
-    const n = new Set(build(S.raw).rows.map(m => m.tail)).size;
+    const n = new Set(view(S.raw).rows.map(m => m.tail)).size;
     flight.hidden = !n;
-    flight.replaceChildren(el('div', 'who', el('p', 'big', S.fleet.code), ...(S.fleet.name ? [el('p', 'tail', S.fleet.name)] : [])), el('dl', '', el('div', '', el('dt', '', n > 1 ? 'Avions' : 'Avion'), el('dd', '', String(n)))), ...pick());
+    flight.replaceChildren(el('div', 'who', el('p', 'big', S.fleet.code), ...(S.fleet.name ? [el('p', 'tail', S.fleet.name)] : [])), el('dl', '', el('div', '', el('dt', '', S.fleet.wx ? 'Messages' : n > 1 ? 'Avions' : 'Avion'), el('dd', '', String(S.fleet.wx ? view(S.raw).rows.length : n)))), ...pick());
     return;
   }
   flight.hidden = !s;
@@ -192,7 +195,7 @@ function bubble(m, main) {
 function render() {
   if (!hero.hidden) { hero.hidden = true; bar.querySelector('.name').hidden = true; $('back').hidden = false; $('back').after(form); $('theme').hidden = true; }
   clear.hidden = false; recent.hidden = followed.hidden = true;
-  const built = build(S.raw), every = built.rows, mine = own(every), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < every.length,
+  const built = view(S.raw), every = built.rows, mine = own(every), main = own(S.raw).length ? mainOf(own(S.raw)) : null, mixed = mine.length < every.length,
     only = S.only && mine.length > 0,
     immat = every.filter(m => m.tail === S.plane),                // « Cette immat » : l'avion le plus récent du vol, et lui seul
     rows = !mixed ? every : only ? mine : immat,
@@ -221,7 +224,7 @@ function render() {
     : S.raw.length ? 'Aucun message écrit sur 3 jours. Seuls des messages codés ont été captés.' + holes
     : `Aucun message capté pour ${S.q} sur 3 jours.` + holes + (S.field === 'callsign' ? ' Essayer avec l’immatriculation : l’équipage ne saisit pas toujours ce callsign.' : ''));
   if (!S.busy && !S.error && mixed && !mine.length) statusEl.textContent = `Aucun message écrit pour ${S.ident}. Ceux qui suivent concernent d’autres vols du même avion.${holes}`;
-  if (S.fleet && !S.busy && !S.error && !rows.length) statusEl.textContent = S.todo?.length ? `Que des messages codés pour ${S.fleet.code} jusqu’ici. Remonter plus loin avec « Plus anciens ».` : `Aucun message écrit capté pour ${S.fleet.code} sur 24 h.`;
+  if (S.fleet && !S.busy && !S.error && !rows.length) statusEl.textContent = S.todo?.length ? `${S.fleet.wx ? 'Pas encore de météo' : 'Que des messages codés'} pour ${S.fleet.code} jusqu’ici. Remonter plus loin avec « Plus anciens ».` : S.fleet.wx ? `Aucune météo de ${S.fleet.code} captée sur 24 h. Le terrain n’a peut-être pas de D-ATIS, ou aucune station ne l’entend.` : `Aucun message écrit capté pour ${S.fleet.code} sur 24 h.`;
   progress();
   // Saisie du type FR1234 : lever le doute avec le numéro de vol du billet.
   if (S.as && !S.error) statusEl.textContent = `Cherché comme callsign ${S.as}. Le numéro de vol du billet n’est pas transmis par l’avion. ${statusEl.textContent}`.trim();
@@ -270,7 +273,7 @@ async function pollNow() {
   if (s.ident && !tail) for (const t of new Set(d.messages.map(m => m.tail).filter(Boolean))) if (!s.tails.includes(t)) { s.tails.push(t); s.todo.push(['all', null, false, t]); }
   if (s.todo?.length && !s.error) return load();
   if (!more) return card(S.sum);
-  const fresh = build(s.raw).rows.filter(m => !s.known.has(m.key));
+  const fresh = view(s.raw).rows.filter(m => !s.known.has(m.key));
   if (fresh.length) { s.fresh = new Set(fresh.map(m => m.key)); fresh.forEach(m => s.known.add(m.key)); }
   else if (!s.error) { card(S.sum = s.fleet ? null : summary(s.raw, build(s.raw))); return; }      // rien à ajouter à la liste
   // La lecture en cours ne bouge pas : la hauteur ajoutée en haut est compensée.

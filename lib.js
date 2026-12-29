@@ -70,6 +70,21 @@ const TYPES = [
   ['Technique', (l, t) => /\b(FAULT|FAIL|FAILED|INOP|MEL|ACMS|MAINT|MAINTENANCE)\b/.test(t) || /^#?CFB|^(FLR|WRN)\/|\bECAM\b/.test(t)],
 ];
 
+// Aéroport : ne garder que la météo qui le concerne (pas celle d'un autre terrain citée dans le même message),
+// une seule fois même si plusieurs avions ont reçu le même ATIS.
+function weather(rows, icao) {
+  const own = new RegExp(`\\b(${icao}\\b[^\\n]{0,24}\\b(ATIS|METAR|TAF|SPECI|ARR|DEP)\\b|(METAR|TAF|SPECI)( COR| AMD)? ${icao}\\b|ATIS ${icao}\\b)`);
+  const best = new Map();
+  for (const m of rows) {
+    const up = m.text.toUpperCase();
+    if (!own.test(up)) continue;
+    const k = up.slice(up.search(own)).replace(/\s+/g, ' ').slice(0, 40);     // en-tête : terrain, ATIS et lettre, heure
+    const o = best.get(k);
+    if (!o || m.text.length > o.text.length) best.set(k, m);
+  }
+  return rows.filter(m => [...best.values()].includes(m)).map(m => ({ ...m, type: 'Météo' }));
+}
+
 // « Free text » : message écrit par quelqu'un (équipage, dispatch, escale), et non produit par un système.
 const ROBOT = /MESSAGE AUTOMATIQUE|PKG INFO MSG|PARKING PREVIS|^\/[A-Z]{4,7}\.(DC|FS|OC|AD|TI|A)\d|^([A-Z]{4}\s+)*[A-Z]{4}-(SA|FT|FC|SP)\b|^(FLR|WRN)\/|^#?CFB|\bECAM\b|SIGNATURE RECEIVED|END OF LOADING|CONFIRM ATIS|\bATIS [A-Z]\b(?=[\s\S]*\b(RWY|QNH|TRL)\b)|LOADSHEET PRELIM|LDSHEET FINAL|\bZFW\b/;
 const HUMAN = /FREE ?TEXT|DISPATCH MSG|\/(DSP|DEPT|DEST|OPS|MCC)\b|\b(BONJOUR|BJR|BONSOIR|BSR|HELLO|HI|DEAR|GOOD (MORNING|AFTERNOON|EVENING)|MERCI|THANKS|THANK YOU|THX|TKS|CDLT|SLTS|RGDS|REGARDS|PLS|PLEASE|SVP|BON VOL)\b/;
@@ -185,5 +200,5 @@ function ofFlight(air, hits, ident) {
 }
 const own = raw => raw.filter(m => m.mine !== false);
 
-globalThis.ACARS = { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf, isFree };
+globalThis.ACARS = { layout, join, mainOf, moment, build, summary, merge, ofFlight, own, readable, clean, event, etaOf, isFree, weather };
 }

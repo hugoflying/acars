@@ -18,8 +18,8 @@ const BULK = [...SKIP, 'H1', '2F', '1G', '2T', '2N', '26'];
 const SLICES = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['t' + i, [(i + 1) * 6, i * 6]]));
 // Toute une compagnie : 24 h par tranches de 2 h, chargées dans l'ordre à la demande.
 const HOURS = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['h' + i, [(i + 1) * 2, i * 2]]));
-const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES }, airline: { recent: [1, 0], ...HOURS } };
-const PLAN = { tail: ['all'], airline: Object.keys(HOURS), callsign: Object.keys(SLICES) };
+const WINDOWS = { tail: { recent: [24, 0], all: [72, 0] }, callsign: { recent: [6, 0], ...SLICES }, airline: { recent: [1, 0], ...HOURS }, airport: { recent: [1, 0], ...HOURS } };
+const PLAN = { tail: ['all'], airline: Object.keys(HOURS), airport: Object.keys(HOURS), callsign: Object.keys(SLICES) };
 
 // Codes IATA / OACI : les messages utilisent surtout la forme IATA (FR06AE pour RYR6AE).
 const AIRLINES = 'FR RYR,RK RUK,RR RYS,W6 WZZ,W4 WMT,W9 WUK,H4 HYS,5F FIA,AF AFR,U2 EZY,EC EJU,DS EZS,V7 VOE,VY VLG,TO TVF,HV TRA,BA BAW,LH DLH,KL KLM,IB IBE,TP TAP,AZ ITY,LX SWR,OS AUA,SN BEL,SK SAS,EI EIN,AT RAM,TK THY,EK UAE,QR QTR,DL DAL,UA UAL,AA AAL,AC ACA,BT BTI,LO LOT,A3 AEE,PC PGT'
@@ -30,6 +30,8 @@ const NAMES = { RYR: 'Ryanair', RUK: 'Ryanair UK', RYS: 'Buzz', WZZ: 'Wizz Air',
 export function parse(input) {
   const raw = String(input || '').toUpperCase().replace(/\s+/g, '');
   if (!/^[A-Z0-9-]{2,10}$/.test(raw)) return null;
+  // Aéroport : code OACI de 4 lettres (LFPG, EGLL…). Sert à retrouver METAR, TAF et D-ATIS.
+  if (/^[A-Z]{4}$/.test(raw)) return { field: 'airport', code: raw, name: 'Météo', values: [raw] };
   // Compagnie : code OACI (AFR), ou code IATA connu (AF).
   const fleet = AIRLINES.find(p => p.includes(raw)) || (/^[A-Z]{3}$/.test(raw) ? [raw, raw] : null);
   if (fleet) return { field: 'airline', name: NAMES[fleet[1]] || '', code: fleet[1], values: [...new Set([fleet[1], fleet[0]])] };
@@ -119,7 +121,9 @@ async function ask(env, body, { only, spare, trace } = {}) {
 export async function query(env, who, name, before, opts) {
   const win = WINDOWS[who.field][name], iso = h => new Date(Date.now() - h * 3600000).toISOString();
   const { r, keyed } = await ask(env, JSON.stringify({
-    query: { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
+    query: who.field === 'airport' ? { group: 'all', children: [{ field: 'text', op: 'word', value: who.code },
+      { group: 'any', children: [{ field: 'wxobs', op: 'is', value: true }, ...['ATIS', 'METAR', 'TAF', 'SPECI'].map(w => ({ field: 'text', op: 'word', value: w }))] }] }
+    : { group: 'all', children: [{ field: who.field, op: 'in', value: who.values }, { field: 'text', op: 'exists' },
       // Par callsign, même un message codé est utile : il donne l'immatriculation, qui sert à charger le reste.
       ...(who.field !== 'callsign' ? [{ field: 'label', op: 'in', value: who.field === 'airline' ? BULK : SKIP, negate: true }] : [])] },
     since: iso(win[0]), ...(win[1] ? { until: iso(win[1]) } : {}), limit: LIMIT, before_id: before,

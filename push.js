@@ -102,6 +102,7 @@ async function rows(env, w, { parse, query }) {
   // L'accès avec clé est limité à 500 requêtes par jour : s'il a fallu s'en servir, espacer les passages.
   const recent = async q => { const d = await query(env, q, 'recent', undefined, { spare: true }); w.keyed ||= d.keyed; return d.messages; };
   const A = globalThis.ACARS, who = parse(w.q), now = Date.now();
+  if (who.field === 'airport') return A.weather(A.build(await recent(who)).rows, who.code);
   if (who.field !== 'callsign') return A.build(await recent(who)).rows;
   let hits = [];
   if (!w.tail || now - w.scan >= SCAN) {
@@ -126,7 +127,7 @@ async function watch(env, site, w, tools) {
   }
   // Premier passage : ce qui existe déjà est retenu sans notification.
   const fresh = old ? list.filter(m => !old[m.key] && now - m.t < FRESH) : [];
-  const fleet = tools.parse(w.q).field === 'airline', keepFor = fleet ? KEEP_FLEET : KEEP;
+  const kind = tools.parse(w.q).field, fleet = kind === 'airline' || kind === 'airport', keepFor = fleet ? KEEP_FLEET : KEEP;
   const seen = Object.fromEntries(Object.entries(old || {}).filter(([, t]) => now - t < keepFor));
   let changed = !old;
   for (const m of list) if (!seen[m.key]) { seen[m.key] = m.t; changed = true; }
